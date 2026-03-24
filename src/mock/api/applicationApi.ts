@@ -1,0 +1,1147 @@
+import {
+  addMinutesToIso,
+  clone,
+  findStage,
+  findTemplate,
+  getCurrentStageRecord,
+  isActiveOfferStatus,
+  nowIso,
+  offerStatusLabel,
+  onboardingStatusLabel,
+  probationStatusLabel,
+  shouldUnlockCandidate,
+} from '../domain'
+import { mockStore } from '../store'
+import type {
+  Application,
+  AttachmentResume,
+  ArchiveReason,
+  CandidateProfile,
+  ExamRecord,
+  InterviewRecord,
+  OfferRecord,
+  OnboardingRecord,
+  ProbationRecord,
+  ScreeningRecord,
+  StageRecord,
+} from '../../typings/application'
+import type { Task } from '../../typings/task'
+import type { Job } from '../../typings/application'
+import type { InterviewMethod } from '../../typings/interviewRound'
+import type { StageType } from '../../typings/stage'
+
+const delay = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms))
+
+const getOperator = () => {
+  const currentUser = mockStore.getCurrentUser()
+  if (currentUser) return currentUser
+  return mockStore.getUsers().find(user => user.id === 'user-2') ?? mockStore.getUsers()[0]
+}
+
+const createStageRecord = (applicationId: string, stageId: string): StageRecord => {
+  const stage = findStage(mockStore.getStages(), stageId)
+  if (!stage) throw new Error('环节不存在')
+  const timestamp = nowIso()
+  return {
+    id: `stage-record-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    applicationId,
+    stageId: stage.id,
+    stageName: stage.name,
+    stageType: stage.type,
+    startTime: timestamp,
+    endTime: null,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }
+}
+
+const createCandidateProfile = (payload: {
+  existingProfile?: CandidateProfile
+  candidateName: string
+  gender: '男' | '女'
+  age: number
+  education: string
+  school?: string
+  major?: string
+  phone: string
+  email?: string
+  isFullTime: boolean
+}): CandidateProfile => {
+  const base = payload.existingProfile
+  return {
+    candidateId: base?.candidateId ?? `cand-${Date.now()}`,
+    candidateName: payload.candidateName,
+    gender: payload.gender,
+    age: payload.age,
+    education: payload.education,
+    school: payload.school,
+    major: payload.major,
+    phone: payload.phone,
+    email: payload.email,
+    workYears: base?.workYears ?? 0,
+    jobIntentStatus: base?.jobIntentStatus ?? '正在找工作',
+    sourceChannel: base?.sourceChannel ?? '手动录入',
+    attributes: base?.attributes ?? [],
+    risks: base?.risks ?? [],
+    isFullTime: payload.isFullTime,
+    skills: base?.skills ?? [],
+    resume: base?.resume ?? {
+      fileName: `${payload.candidateName}-附件简历.pdf`,
+      fileType: 'pdf',
+      fileSizeInMb: 1,
+      updatedAt: nowIso(),
+      previewText: `${payload.candidateName} 简历预览`,
+    },
+    educations: base?.educations ?? [],
+    workExperiences: base?.workExperiences ?? [],
+    projectExperiences: base?.projectExperiences ?? [],
+  }
+}
+
+const closeCurrentStageRecord = (application: Application): Application => {
+  const timestamp = nowIso()
+  const stageRecords = application.stageRecords.map(record => (
+    record.endTime === null
+      ? { ...record, endTime: timestamp, updatedAt: timestamp }
+      : record
+  ))
+  return { ...application, stageRecords, updatedAt: timestamp }
+}
+
+const saveApplications = (applications: Application[]) => {
+  mockStore.saveApplications(applications)
+  return applications
+}
+
+const saveApplicationsAndTasks = (applications: Application[], tasks: Task[]) => {
+  mockStore.saveApplications(applications)
+  mockStore.saveTasks(tasks)
+}
+
+const visibleApplicationsForUser = (applications: Application[]): Application[] => {
+  const currentUser = mockStore.getCurrentUser()
+  if (!currentUser) return []
+  if (currentUser.role === 'admin') return applications
+  if (currentUser.role === 'interviewer') return []
+  const managedPositionIds = new Set(currentUser.managedPositionIds ?? [])
+  const positions = mockStore.getPositions()
+  positions.forEach(position => {
+    if (position.ownerIds.includes(currentUser.id) || position.collaboratorIds.includes(currentUser.id)) {
+      managedPositionIds.add(position.id)
+    }
+  })
+  return applications.filter(application => managedPositionIds.has(application.jobId))
+}
+
+const getActiveOfferConflict = (applications: Application[], candidateId: string, applicationId: string) =>
+  applications.find(application => (
+    application.candidateId === candidateId &&
+    application.id !== applicationId &&
+    application.offerRecords.length > 0 &&
+    isActiveOfferStatus(application.offerRecords[application.offerRecords.length - 1].status)
+  ))
+
+const getLatestMarkedRecord = <T extends { markedAt: string }>(records: T[]): T | undefined =>
+  records.slice().sort((left, right) => left.markedAt.localeCompare(right.markedAt)).at(-1)
+
+const ensureOfferStageEntryAllowed = (applications: Application[], ids: string[], resolver: (application: Application) => StageType | undefined) => {
+  const candidateIds = new Set<string>()
+
+  ids.forEach(id => {
+    const application = applications.find(item => item.id === id)
+    if (!application) return
+
+    if (resolver(application) !== 'Offer') return
+
+    if (candidateIds.has(application.candidateId)) {
+      throw new Error('同一候选人不能同时进入多个 Offer 环节')
+    }
+    candidateIds.add(application.candidateId)
+
+    const conflict = getActiveOfferConflict(applications, application.candidateId, application.id)
+    if (conflict) {
+      throw new Error(`该候选人已在 ${conflict.jobName} 保留有效 Offer`)
+    }
+  })
+}
+
+const appendInteraction = (application: Application, content: string): Application => ({
+  ...application,
+  interactions: [
+    ...application.interactions,
+    {
+      id: `${application.id}-note-${Date.now()}`,
+      type: 'internal_note',
+      channel: '内部备注',
+      content,
+      createdAt: nowIso(),
+      createdBy: getOperator().name,
+    },
+  ],
+})
+
+const applyStageEntryDefaults = (application: Application, stageType: StageType, markedAt: string): Application => {
+  const operator = getOperator()
+
+  if (stageType === 'Offer') {
+    const latestRecord = getLatestMarkedRecord(application.offerRecords)
+    const shouldCreateNew = !latestRecord || !isActiveOfferStatus(latestRecord.status)
+    const record: OfferRecord = shouldCreateNew
+      ? {
+          id: `offer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          applicationId: application.id,
+          status: 'pending',
+          markedAt,
+          sentAt: null,
+          note: '进入 Offer 环节自动初始化',
+          operatorId: operator.id,
+          operatorName: operator.name,
+        }
+      : {
+          ...latestRecord,
+          status: 'pending',
+          markedAt,
+          sentAt: null,
+          note: '进入 Offer 环节自动初始化',
+          operatorId: operator.id,
+          operatorName: operator.name,
+        }
+
+    const offerRecords = shouldCreateNew
+      ? [...application.offerRecords, record]
+      : application.offerRecords.map(item => (item.id === latestRecord.id ? record : item))
+
+    return appendInteraction({
+      ...application,
+      offerRecords,
+      updatedAt: markedAt,
+    }, '进入 Offer 环节，系统已自动标记为待发 Offer')
+  }
+
+  if (stageType === 'Onboarding') {
+    const latestRecord = getLatestMarkedRecord(application.onboardingRecords)
+    const record: OnboardingRecord = latestRecord
+      ? {
+          ...latestRecord,
+          status: 'pending',
+          markedAt,
+          onboardedAt: null,
+          note: '进入入职环节自动初始化',
+          operatorId: operator.id,
+          operatorName: operator.name,
+        }
+      : {
+          id: `onboarding-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          applicationId: application.id,
+          status: 'pending',
+          markedAt,
+          onboardedAt: null,
+          note: '进入入职环节自动初始化',
+          operatorId: operator.id,
+          operatorName: operator.name,
+        }
+
+    const onboardingRecords = latestRecord
+      ? application.onboardingRecords.map(item => (item.id === latestRecord.id ? record : item))
+      : [...application.onboardingRecords, record]
+
+    return appendInteraction({
+      ...application,
+      onboardingStatus: 'pending',
+      onboardingRecords,
+      updatedAt: markedAt,
+    }, '进入入职环节，系统已自动标记为待入职')
+  }
+
+  if (stageType === 'Probation') {
+    const latestRecord = getLatestMarkedRecord(application.probationRecords)
+    const record: ProbationRecord = latestRecord
+      ? {
+          ...latestRecord,
+          status: 'pending',
+          markedAt,
+          completedAt: null,
+          note: '进入转正/过保环节自动初始化',
+          operatorId: operator.id,
+          operatorName: operator.name,
+        }
+      : {
+          id: `probation-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          applicationId: application.id,
+          status: 'pending',
+          markedAt,
+          completedAt: null,
+          note: '进入转正/过保环节自动初始化',
+          operatorId: operator.id,
+          operatorName: operator.name,
+        }
+
+    const probationRecords = latestRecord
+      ? application.probationRecords.map(item => (item.id === latestRecord.id ? record : item))
+      : [...application.probationRecords, record]
+
+    return appendInteraction({
+      ...application,
+      probationStatus: 'pending',
+      probationRecords,
+      updatedAt: markedAt,
+    }, '进入转正/过保环节，系统已自动标记为待转正/过保')
+  }
+
+  return application
+}
+
+export const applicationApi = {
+  list: async (filters?: { jobId?: string; stageId?: string; status?: string }): Promise<Application[]> => {
+    await delay()
+    let applications = visibleApplicationsForUser(clone(mockStore.getApplications()))
+    if (filters?.jobId) applications = applications.filter(application => application.jobId === filters.jobId)
+    if (filters?.stageId) {
+      if (filters.stageId === 'archived') {
+        applications = applications.filter(application => application.status === 'archived')
+      } else {
+        applications = applications.filter(application => application.currentStageId === filters.stageId)
+      }
+    }
+    if (filters?.status) applications = applications.filter(application => application.status === filters.status)
+    return applications.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  },
+
+  getById: async (id: string): Promise<Application> => {
+    await delay()
+    const application = mockStore.getApplications().find(item => item.id === id)
+    if (!application) throw new Error('申请不存在')
+    return clone(application)
+  },
+
+  create: async (payload: {
+    jobId: string
+    candidateName: string
+    gender: '男' | '女'
+    age: number
+    phone: string
+    email?: string
+    education: string
+    school?: string
+    major?: string
+    isFullTime: boolean
+  }): Promise<Application> => {
+    await delay()
+    const positions = mockStore.getPositions()
+    const position = positions.find(item => item.id === payload.jobId)
+    if (!position) throw new Error('岗位不存在')
+    if (position.status === 'closed') throw new Error('岗位已关闭，不能创建新申请')
+
+    const applications = mockStore.getApplications()
+    const duplicate = applications.find(application => application.jobId === payload.jobId && application.phone === payload.phone)
+    if (duplicate) throw new Error('该候选人已在此岗位中')
+
+    const template = findTemplate(mockStore.getTemplates(), position.processTemplateId)
+    const firstStage = template?.stages.slice().sort((a, b) => a.order - b.order)[0]
+    if (!template || !firstStage) throw new Error('岗位未绑定有效流程模板')
+
+    const existingProfile = applications.find(application => application.phone === payload.phone)?.candidateProfile
+    const profile = createCandidateProfile({ ...payload, existingProfile })
+    const stageRecord = createStageRecord(`app-${Date.now()}`, firstStage.stageId)
+    const timestamp = nowIso()
+    const application: Application = {
+      id: stageRecord.applicationId,
+      candidateId: profile.candidateId,
+      candidateName: profile.candidateName,
+      gender: profile.gender,
+      age: profile.age,
+      school: profile.school,
+      education: profile.education,
+      major: profile.major,
+      phone: profile.phone,
+      email: profile.email,
+      attributes: profile.attributes,
+      risks: profile.risks,
+      workYears: profile.workYears,
+      sourceChannel: profile.sourceChannel,
+      isFullTime: profile.isFullTime,
+      candidateProfile: profile,
+      currentStageId: firstStage.stageId,
+      processTemplateId: template.id,
+      jobId: position.id,
+      jobName: position.name,
+      department: position.department,
+      status: 'active',
+      onboardingStatus: null,
+      probationStatus: null,
+      lockStatus: 'unlocked',
+      createdBy: getOperator().name,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      stageRecords: [{ ...stageRecord, applicationId: stageRecord.applicationId }],
+      examRecords: [],
+      screeningRecords: [],
+      interviewRecords: [],
+      offerRecords: [],
+      onboardingRecords: [],
+      probationRecords: [],
+      interactions: [
+        {
+          id: `${stageRecord.applicationId}-interaction-1`,
+          type: 'internal_note',
+          channel: '内部备注',
+          content: '候选人申请已创建。',
+          createdAt: timestamp,
+          createdBy: getOperator().name,
+        },
+      ],
+    }
+
+    const initializedApplication = applyStageEntryDefaults(application, firstStage.stageType, timestamp)
+    saveApplications([...applications, initializedApplication])
+    return clone(initializedApplication)
+  },
+
+  updateCandidateProfile: async (
+    id: string,
+    updater: Partial<Pick<CandidateProfile, 'candidateName' | 'gender' | 'age' | 'phone' | 'email' | 'education' | 'school' | 'major' | 'isFullTime'>>,
+  ): Promise<Application> => {
+    await delay()
+    const applications = mockStore.getApplications()
+    const target = applications.find(application => application.id === id)
+    if (!target) throw new Error('申请不存在')
+
+    const candidateId = target.candidateId
+    const timestamp = nowIso()
+    const updatedApplications = applications.map(application => {
+      if (application.candidateId !== candidateId) return application
+      const candidateProfile = {
+        ...application.candidateProfile,
+        ...updater,
+      }
+      return {
+        ...application,
+        candidateName: candidateProfile.candidateName,
+        gender: candidateProfile.gender,
+        age: candidateProfile.age,
+        phone: candidateProfile.phone,
+        email: candidateProfile.email,
+        education: candidateProfile.education,
+        school: candidateProfile.school,
+        major: candidateProfile.major,
+        isFullTime: candidateProfile.isFullTime,
+        candidateProfile,
+        updatedAt: timestamp,
+      }
+    })
+    saveApplications(updatedApplications)
+    return clone(updatedApplications.find(application => application.id === id)!)
+  },
+
+  updateResume: async (
+    id: string,
+    updater: Pick<AttachmentResume, 'fileName' | 'fileType' | 'fileSizeInMb' | 'previewText'>,
+  ): Promise<Application> => {
+    await delay()
+    const applications = mockStore.getApplications()
+    const target = applications.find(application => application.id === id)
+    if (!target) throw new Error('申请不存在')
+
+    const timestamp = nowIso()
+    const updatedApplications = applications.map(application => {
+      if (application.candidateId !== target.candidateId) return application
+      return {
+        ...application,
+        candidateProfile: {
+          ...application.candidateProfile,
+          resume: {
+            ...application.candidateProfile.resume,
+            ...updater,
+            updatedAt: timestamp,
+          },
+        },
+        updatedAt: timestamp,
+      }
+    })
+
+    saveApplications(updatedApplications)
+    return clone(updatedApplications.find(application => application.id === id)!)
+  },
+
+  moveToNextStage: async (ids: string[]): Promise<void> => {
+    await delay()
+    const templates = mockStore.getTemplates()
+    const applications = mockStore.getApplications()
+
+    ids.forEach(id => {
+      const application = applications.find(item => item.id === id)
+      if (!application) throw new Error('申请不存在')
+      if (application.status === 'archived') throw new Error('已归档申请不能转移环节')
+      if (application.lockStatus === 'locked') throw new Error('当前申请已被锁定，不能转移环节')
+      const template = findTemplate(templates, application.processTemplateId)
+      const orderedStages = template?.stages.slice().sort((a, b) => a.order - b.order) ?? []
+      const currentIndex = orderedStages.findIndex(stage => stage.stageId === application.currentStageId)
+      if (currentIndex === -1 || !orderedStages[currentIndex + 1]) {
+        throw new Error('当前环节已是最后一环，无法继续转移')
+      }
+    })
+
+    ensureOfferStageEntryAllowed(applications, ids, application => {
+      const template = findTemplate(templates, application.processTemplateId)
+      const orderedStages = template?.stages.slice().sort((a, b) => a.order - b.order) ?? []
+      const currentIndex = orderedStages.findIndex(stage => stage.stageId === application.currentStageId)
+      return orderedStages[currentIndex + 1]?.stageType
+    })
+
+    const nextApplications = applications.map(application => {
+      if (!ids.includes(application.id) || application.status === 'archived' || application.lockStatus === 'locked') {
+        return application
+      }
+      const template = findTemplate(templates, application.processTemplateId)
+      const orderedStages = template?.stages.slice().sort((a, b) => a.order - b.order) ?? []
+      const currentIndex = orderedStages.findIndex(stage => stage.stageId === application.currentStageId)
+      const nextStage = orderedStages[currentIndex + 1]
+      if (!nextStage) return application
+      const closed = closeCurrentStageRecord(application)
+      const nextRecord = createStageRecord(application.id, nextStage.stageId)
+      const movedApplication = appendInteraction({
+        ...closed,
+        currentStageId: nextStage.stageId,
+        updatedAt: nextRecord.createdAt,
+        stageRecords: [...closed.stageRecords, nextRecord],
+      }, `申请已转移到 ${nextStage.stageName}`)
+      return applyStageEntryDefaults(movedApplication, nextStage.stageType, nextRecord.createdAt)
+    })
+    saveApplications(nextApplications)
+  },
+
+  moveToStage: async (ids: string[], targetStageId: string): Promise<void> => {
+    await delay()
+    const currentApplications = mockStore.getApplications()
+    const targetStage = findStage(mockStore.getStages(), targetStageId)
+    if (!targetStage) throw new Error('目标环节不存在')
+
+    ids.forEach(id => {
+      const application = currentApplications.find(item => item.id === id)
+      if (!application) throw new Error('申请不存在')
+      if (application.status === 'archived') throw new Error('已归档申请不能转移环节')
+      if (application.lockStatus === 'locked') throw new Error('当前申请已被锁定，不能转移环节')
+      if (application.currentStageId === targetStageId) throw new Error('目标环节不能与当前环节相同')
+    })
+
+    ensureOfferStageEntryAllowed(currentApplications, ids, () => targetStage.type)
+
+    const applications = currentApplications.map(application => {
+      if (!ids.includes(application.id) || application.status === 'archived' || application.lockStatus === 'locked') {
+        return application
+      }
+      const closed = closeCurrentStageRecord(application)
+      const nextRecord = createStageRecord(application.id, targetStage.id)
+      nextRecord.remark = 'HR 手动转移环节'
+      const movedApplication = {
+        ...appendInteraction(closed, `申请已转移到 ${targetStage.name}`),
+        currentStageId: targetStage.id,
+        updatedAt: nextRecord.createdAt,
+        stageRecords: [...closed.stageRecords, nextRecord],
+      }
+      return applyStageEntryDefaults(movedApplication, targetStage.type, nextRecord.createdAt)
+    })
+    saveApplications(applications)
+  },
+
+  archiveApps: async (ids: string[], reason: ArchiveReason = '其他'): Promise<void> => {
+    await delay()
+    let applications = mockStore.getApplications()
+    let tasks = mockStore.getTasks()
+
+    applications = applications.map(application => {
+      if (!ids.includes(application.id)) return application
+      const closed = closeCurrentStageRecord(application)
+      return appendInteraction({
+        ...closed,
+        status: 'archived',
+        archiveReason: reason,
+        updatedAt: nowIso(),
+      }, `申请已归档，原因：${reason}`)
+    })
+
+    tasks = tasks.map(task => (
+      ids.includes(task.applicationId) && (task.status === 'pending' || task.status === 'in_progress')
+        ? {
+            ...task,
+            status: 'cancelled',
+            cancelReason: '申请已归档',
+            updatedAt: nowIso(),
+          }
+        : task
+    ))
+
+    ids.forEach(id => {
+      if (applications.some(application => application.lockedByApplicationId === id)) {
+        applications = shouldUnlockCandidate(applications, id, reason)
+      }
+    })
+
+    saveApplicationsAndTasks(applications, tasks)
+  },
+
+  initiateScreening: async (ids: string[], assigneeIds: string[], note: string): Promise<void> => {
+    await delay()
+    const users = mockStore.getUsers()
+    const applications = mockStore.getApplications()
+    const tasks = mockStore.getTasks()
+    const timestamp = nowIso()
+    const operator = getOperator()
+    const nextApplications = clone(applications)
+    const nextTasks = clone(tasks)
+
+    ids.forEach(applicationId => {
+      const application = nextApplications.find(item => item.id === applicationId)
+      if (!application) return
+      if (application.status === 'archived') throw new Error('已归档申请不能发起筛选')
+      if (application.currentStageId !== 'stage-2') throw new Error('仅筛选环节可发起筛选')
+      const currentStageRecord = getCurrentStageRecord(application)
+      if (!currentStageRecord) throw new Error('当前申请缺少有效环节记录')
+
+      const record: ScreeningRecord = {
+        id: `screening-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        applicationId,
+        stageRecordId: currentStageRecord.id,
+        stageId: currentStageRecord.stageId,
+        stageName: currentStageRecord.stageName,
+        note,
+        participants: [],
+        feedbacks: [],
+        createdById: operator.id,
+        createdByName: operator.name,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }
+
+      assigneeIds.forEach(assigneeId => {
+        const assignee = users.find(user => user.id === assigneeId)
+        if (!assignee) return
+        if (!assignee.loginPreset) throw new Error(`${assignee.name}未开通账号，无法安排筛选`)
+        const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        record.participants.push({
+          assigneeId: assignee.id,
+          assigneeName: assignee.name,
+          department: assignee.department,
+        })
+        record.feedbacks.push({
+          taskId,
+          assigneeId: assignee.id,
+          assigneeName: assignee.name,
+          result: null,
+          comment: '',
+        })
+        nextTasks.push({
+          id: taskId,
+          applicationId: application.id,
+          stageRecordId: currentStageRecord.id,
+          type: 'screening',
+          title: `筛选任务 - ${application.candidateName}`,
+          description: note || '请完成候选人筛选反馈',
+          candidateId: application.candidateId,
+          candidateName: application.candidateName,
+          positionId: application.jobId,
+          positionName: application.jobName,
+          department: application.department,
+          stageId: currentStageRecord.stageId,
+          stageName: currentStageRecord.stageName,
+          assigneeId: assignee.id,
+          assigneeName: assignee.name,
+          assigneeDepartment: assignee.department,
+          status: 'pending',
+          result: null,
+          dueDate: null,
+          createdById: operator.id,
+          createdByName: operator.name,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          screeningRecordId: record.id,
+        })
+      })
+
+      application.screeningRecords = [...application.screeningRecords, record]
+      application.updatedAt = timestamp
+    })
+
+    saveApplicationsAndTasks(nextApplications, nextTasks)
+  },
+
+  initiateExam: async (ids: string[], examType: 'written' | 'ai', deadline: string): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications().map(application => {
+      if (!ids.includes(application.id)) return application
+      const currentStageRecord = getCurrentStageRecord(application)
+      if (!currentStageRecord || application.currentStageId !== 'stage-3') return application
+      const record: ExamRecord = {
+        id: `exam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        applicationId: application.id,
+        stageRecordId: currentStageRecord.id,
+        examType,
+        deadline,
+        status: 'pending',
+        createdById: getOperator().id,
+        createdByName: getOperator().name,
+        remark: examType === 'ai' ? '已发起 AI 面试/测评' : '已发起笔试',
+        createdAt: nowIso(),
+        updatedAt: nowIso(),
+      }
+      return appendInteraction({
+        ...application,
+        examRecords: [...application.examRecords, record],
+        updatedAt: record.updatedAt,
+      }, record.remark ?? '已发起笔试')
+    })
+    saveApplications(applications)
+  },
+
+  scheduleAiInterview: async (
+    ids: string[],
+    payload: { interviewType: string; deadline: string; questionBank: string },
+  ): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications().map(application => {
+      if (!ids.includes(application.id) || application.status === 'archived') return application
+      const currentStageRecord = getCurrentStageRecord(application)
+      if (!currentStageRecord) throw new Error('当前申请缺少有效环节记录')
+      const timestamp = nowIso()
+      const record: ExamRecord = {
+        id: `exam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        applicationId: application.id,
+        stageRecordId: currentStageRecord.id,
+        examType: 'ai',
+        deadline: payload.deadline,
+        status: 'pending',
+        createdById: getOperator().id,
+        createdByName: getOperator().name,
+        remark: `已发起AI面试：${payload.interviewType} / ${payload.questionBank}`,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }
+      return appendInteraction({
+        ...application,
+        examRecords: [...application.examRecords, record],
+        updatedAt: timestamp,
+      }, `已发起AI面试：${payload.interviewType}`)
+    })
+    saveApplications(applications)
+  },
+
+  scheduleInterview: async (applicationId: string, payload: {
+    roundId: string
+    interviewerIds: string[]
+    interviewMethod: InterviewMethod
+    interviewTime: string
+    duration: number
+    evaluationFormId: string
+    meetingLink?: string
+    meetingLocation?: string
+    note?: string
+  }): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications()
+    const tasks = mockStore.getTasks()
+    const rounds = mockStore.getRounds()
+    const forms = mockStore.getForms()
+    const users = mockStore.getUsers()
+    const application = applications.find(item => item.id === applicationId)
+    if (!application) throw new Error('申请不存在')
+    if (application.currentStageId !== 'stage-4') throw new Error('仅面试环节可安排面试')
+
+    const round = rounds.find(item => item.id === payload.roundId)
+    if (!round) throw new Error('面试轮次不存在')
+    const form = forms.find(item => item.id === payload.evaluationFormId)
+    if (!form) throw new Error('面试评价表不存在')
+    const currentStageRecord = getCurrentStageRecord(application)
+    if (!currentStageRecord) throw new Error('当前申请缺少有效环节记录')
+
+    const timestamp = nowIso()
+    const scheduledEnd = addMinutesToIso(payload.interviewTime, payload.duration)
+    const interviewRecord: InterviewRecord = {
+      id: `interview-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      applicationId,
+      stageRecordId: currentStageRecord.id,
+      stageId: currentStageRecord.stageId,
+      stageName: currentStageRecord.stageName,
+      roundId: round.id,
+      roundName: round.name,
+      interviewers: [],
+      interviewMethod: payload.interviewMethod,
+      scheduledStart: payload.interviewTime,
+      scheduledEnd,
+      duration: payload.duration,
+      evaluationFormId: form.id,
+      evaluationFormSnapshot: clone(form),
+      meetingLink: payload.meetingLink ?? null,
+      meetingLocation: payload.meetingLocation ?? null,
+      note: payload.note,
+      status: 'scheduled',
+      evaluations: [],
+      createdById: getOperator().id,
+      createdByName: getOperator().name,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }
+
+    const nextTasks = clone(tasks)
+    payload.interviewerIds.forEach(interviewerId => {
+      const interviewer = users.find(user => user.id === interviewerId)
+      if (!interviewer) return
+      if (!interviewer.loginPreset) throw new Error(`${interviewer.name}未开通账号，无法安排面试`)
+      const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      interviewRecord.interviewers.push({
+        interviewerId: interviewer.id,
+        interviewerName: interviewer.name,
+      })
+      interviewRecord.evaluations.push({
+        taskId,
+        interviewerId: interviewer.id,
+        interviewerName: interviewer.name,
+        conclusion: null,
+        summary: '',
+        dimensionScores: {},
+      })
+      nextTasks.push({
+        id: taskId,
+        applicationId: application.id,
+        stageRecordId: currentStageRecord.id,
+        type: 'interview',
+        title: `面试评价 - ${application.candidateName}`,
+        description: payload.note ?? `${round.name}面试评价任务`,
+        candidateId: application.candidateId,
+        candidateName: application.candidateName,
+        positionId: application.jobId,
+        positionName: application.jobName,
+        department: application.department,
+        stageId: currentStageRecord.stageId,
+        stageName: currentStageRecord.stageName,
+        assigneeId: interviewer.id,
+        assigneeName: interviewer.name,
+        assigneeDepartment: interviewer.department,
+        status: 'pending',
+        result: null,
+        dueDate: scheduledEnd,
+        createdById: getOperator().id,
+        createdByName: getOperator().name,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        interviewRecordId: interviewRecord.id,
+        evaluationFormId: form.id,
+        evaluationFormSnapshot: clone(form),
+        interviewRoundId: round.id,
+        interviewRoundName: round.name,
+        interviewMethod: payload.interviewMethod,
+        interviewTime: payload.interviewTime,
+        interviewEndTime: scheduledEnd,
+        meetingLink: payload.meetingLink ?? null,
+        meetingLocation: payload.meetingLocation ?? null,
+      })
+    })
+
+    const nextApplications = applications.map(item => (
+      item.id === application.id
+        ? appendInteraction({
+            ...item,
+            interviewRecords: [...item.interviewRecords, interviewRecord],
+            updatedAt: timestamp,
+          }, `已安排${round.name}，共 ${interviewRecord.interviewers.length} 位面试官。`)
+        : item
+    ))
+
+    saveApplicationsAndTasks(nextApplications, nextTasks)
+  },
+
+  updateInterviewTask: async (taskId: string, payload: {
+    roundId: string
+    interviewerIds: string[]
+    interviewMethod: InterviewMethod
+    interviewTime: string
+    duration: number
+    evaluationFormId: string
+    meetingLink?: string
+    meetingLocation?: string
+    note?: string
+  }): Promise<void> => {
+    await delay()
+    const tasks = mockStore.getTasks()
+    const targetTask = tasks.find(task => task.id === taskId)
+    if (!targetTask || targetTask.type !== 'interview' || !targetTask.interviewRecordId) {
+      throw new Error('面试任务不存在')
+    }
+    if (targetTask.status === 'completed' || targetTask.status === 'cancelled') {
+      throw new Error('仅待处理任务可修改')
+    }
+
+    const relatedTasks = tasks.filter(task => task.interviewRecordId === targetTask.interviewRecordId)
+    if (relatedTasks.some(task => task.status === 'completed')) {
+      throw new Error('仅可在面试官未完成评价时修改面试')
+    }
+
+    const rounds = mockStore.getRounds()
+    const forms = mockStore.getForms()
+    const users = mockStore.getUsers()
+    const applications = mockStore.getApplications()
+
+    const round = rounds.find(item => item.id === payload.roundId)
+    if (!round) throw new Error('面试轮次不存在')
+    const form = forms.find(item => item.id === payload.evaluationFormId)
+    if (!form) throw new Error('面试评价表不存在')
+
+    const timestamp = nowIso()
+    const scheduledEnd = addMinutesToIso(payload.interviewTime, payload.duration)
+
+    const rebuiltTasks: Task[] = payload.interviewerIds.flatMap(interviewerId => {
+      const interviewer = users.find(user => user.id === interviewerId)
+      if (!interviewer) return []
+      if (!interviewer.loginPreset) throw new Error(`${interviewer.name}未开通账号，无法安排面试`)
+      return [{
+        id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        applicationId: targetTask.applicationId,
+        stageRecordId: targetTask.stageRecordId,
+        type: 'interview' as const,
+        title: `面试评价 - ${targetTask.candidateName}`,
+        description: payload.note ?? `${round.name}面试评价任务`,
+        candidateId: targetTask.candidateId,
+        candidateName: targetTask.candidateName,
+        positionId: targetTask.positionId,
+        positionName: targetTask.positionName,
+        department: targetTask.department,
+        stageId: targetTask.stageId,
+        stageName: targetTask.stageName,
+        assigneeId: interviewer.id,
+        assigneeName: interviewer.name,
+        assigneeDepartment: interviewer.department,
+        status: 'pending' as const,
+        result: null,
+        dueDate: scheduledEnd,
+        createdById: getOperator().id,
+        createdByName: getOperator().name,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        interviewRecordId: targetTask.interviewRecordId,
+        evaluationFormId: form.id,
+        evaluationFormSnapshot: clone(form),
+        interviewRoundId: round.id,
+        interviewRoundName: round.name,
+        interviewMethod: payload.interviewMethod,
+        interviewTime: payload.interviewTime,
+        interviewEndTime: scheduledEnd,
+        meetingLink: payload.meetingLink ?? null,
+        meetingLocation: payload.meetingLocation ?? null,
+      }]
+    })
+
+    const nextTasks = [
+      ...tasks.filter(task => task.interviewRecordId !== targetTask.interviewRecordId),
+      ...rebuiltTasks,
+    ]
+
+    const nextApplications = applications.map(application => {
+      if (application.id !== targetTask.applicationId) return application
+      return appendInteraction({
+        ...application,
+        interviewRecords: application.interviewRecords.map(record => (
+          record.id !== targetTask.interviewRecordId
+            ? record
+            : {
+                ...record,
+                roundId: round.id,
+                roundName: round.name,
+                interviewers: rebuiltTasks.map(task => ({
+                  interviewerId: task.assigneeId,
+                  interviewerName: task.assigneeName,
+                })),
+                interviewMethod: payload.interviewMethod,
+                scheduledStart: payload.interviewTime,
+                scheduledEnd,
+                duration: payload.duration,
+                evaluationFormId: form.id,
+                evaluationFormSnapshot: clone(form),
+                meetingLink: payload.meetingLink ?? null,
+                meetingLocation: payload.meetingLocation ?? null,
+                note: payload.note,
+                status: 'scheduled',
+                evaluations: rebuiltTasks.map(task => ({
+                  taskId: task.id,
+                  interviewerId: task.assigneeId,
+                  interviewerName: task.assigneeName,
+                  conclusion: null,
+                  summary: '',
+                  dimensionScores: {},
+                })),
+                updatedAt: timestamp,
+              }
+        )),
+        updatedAt: timestamp,
+      }, `已修改${round.name}，共 ${rebuiltTasks.length} 位面试官。`)
+    })
+
+    saveApplicationsAndTasks(nextApplications, nextTasks)
+  },
+
+  markOfferStatus: async (applicationId: string, payload: { status: OfferRecord['status']; markedAt: string; note: string }): Promise<void> => {
+    await delay()
+    let applications = mockStore.getApplications()
+    const target = applications.find(application => application.id === applicationId)
+    if (!target) throw new Error('申请不存在')
+    if (target.currentStageId !== 'stage-5') throw new Error('仅 Offer 环节可标记 Offer 状态')
+    const conflict = isActiveOfferStatus(payload.status) ? getActiveOfferConflict(applications, target.candidateId, target.id) : undefined
+    if (conflict) throw new Error(`该候选人已在 ${conflict.jobName} 保留有效 Offer`)
+
+    applications = applications.map(application => {
+      if (application.id !== applicationId) return application
+      const latestRecord = getLatestMarkedRecord(application.offerRecords)
+      const shouldCreateNew = !latestRecord || (
+        (payload.status === 'pending' || payload.status === 'sent') &&
+        !isActiveOfferStatus(latestRecord.status)
+      )
+      const record: OfferRecord = shouldCreateNew
+        ? {
+            id: `offer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            applicationId,
+            status: payload.status,
+            markedAt: payload.markedAt,
+            sentAt: payload.status === 'sent' ? payload.markedAt : null,
+            note: payload.note,
+            operatorId: getOperator().id,
+            operatorName: getOperator().name,
+          }
+        : {
+            ...latestRecord,
+            status: payload.status,
+            markedAt: payload.markedAt,
+            sentAt: payload.status === 'sent' ? payload.markedAt : payload.status === 'pending' ? null : latestRecord.sentAt ?? null,
+            note: payload.note,
+            operatorId: getOperator().id,
+            operatorName: getOperator().name,
+          }
+
+      const offerRecords = shouldCreateNew
+        ? [...application.offerRecords, record]
+        : application.offerRecords.map(item => (item.id === latestRecord.id ? record : item))
+
+      return appendInteraction({
+        ...application,
+        offerRecords,
+        updatedAt: payload.markedAt,
+      }, `Offer 状态已更新为：${offerStatusLabel(payload.status)}`)
+    })
+
+    if (payload.status === 'rejected') {
+      applications = shouldUnlockCandidate(applications, applicationId, 'offer_rejected')
+    }
+
+    saveApplications(applications)
+  },
+
+  markOnboardStatus: async (applicationId: string, payload: { status: Exclude<Application['onboardingStatus'], null>; markedAt: string; note: string }): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications().map(application => {
+      if (application.id !== applicationId) return application
+      const latestRecord = getLatestMarkedRecord(application.onboardingRecords)
+      const record: OnboardingRecord = latestRecord
+        ? {
+            ...latestRecord,
+            status: payload.status,
+            markedAt: payload.markedAt,
+            onboardedAt: payload.status === 'completed' ? payload.markedAt : null,
+            note: payload.note,
+            operatorId: getOperator().id,
+            operatorName: getOperator().name,
+          }
+        : {
+            id: `onboarding-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            applicationId,
+            status: payload.status,
+            markedAt: payload.markedAt,
+            onboardedAt: payload.status === 'completed' ? payload.markedAt : null,
+            note: payload.note,
+            operatorId: getOperator().id,
+            operatorName: getOperator().name,
+          }
+
+      const onboardingRecords = latestRecord
+        ? application.onboardingRecords.map(item => (item.id === latestRecord.id ? record : item))
+        : [...application.onboardingRecords, record]
+
+      return appendInteraction({
+        ...application,
+        onboardingStatus: payload.status,
+        onboardingRecords,
+        updatedAt: payload.markedAt,
+      }, `入职状态已更新为：${onboardingStatusLabel(payload.status)}`)
+    })
+    saveApplications(applications)
+  },
+
+  markProbationStatus: async (applicationId: string, payload: { status: Exclude<Application['probationStatus'], null>; markedAt: string; note: string }): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications().map(application => {
+      if (application.id !== applicationId) return application
+      const latestRecord = getLatestMarkedRecord(application.probationRecords)
+      const record: ProbationRecord = latestRecord
+        ? {
+            ...latestRecord,
+            status: payload.status,
+            markedAt: payload.markedAt,
+            completedAt: payload.status === 'completed' ? payload.markedAt : null,
+            note: payload.note,
+            operatorId: getOperator().id,
+            operatorName: getOperator().name,
+          }
+        : {
+            id: `probation-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            applicationId,
+            status: payload.status,
+            markedAt: payload.markedAt,
+            completedAt: payload.status === 'completed' ? payload.markedAt : null,
+            note: payload.note,
+            operatorId: getOperator().id,
+            operatorName: getOperator().name,
+          }
+
+      const probationRecords = latestRecord
+        ? application.probationRecords.map(item => (item.id === latestRecord.id ? record : item))
+        : [...application.probationRecords, record]
+
+      return appendInteraction({
+        ...application,
+        probationStatus: payload.status,
+        probationRecords,
+        updatedAt: payload.markedAt,
+      }, `转正状态已更新为：${probationStatusLabel(payload.status)}`)
+    })
+    saveApplications(applications)
+  },
+
+  getJobs: async (): Promise<Job[]> => {
+    await delay()
+    const positions = mockStore.getPositions()
+    const visible = visibleApplicationsForUser(mockStore.getApplications())
+    const counts = new Map<string, number>()
+    visible.filter(application => application.status === 'active').forEach(application => {
+      counts.set(application.jobId, (counts.get(application.jobId) ?? 0) + 1)
+    })
+
+    return positions
+      .filter(position => {
+        const user = mockStore.getCurrentUser()
+        if (!user) return false
+        if (user.role === 'admin') return true
+        if (user.role === 'interviewer') return false
+        return (user.managedPositionIds ?? []).includes(position.id) || position.ownerIds.includes(user.id) || position.collaboratorIds.includes(user.id)
+      })
+      .map(position => ({
+        id: position.id,
+        name: position.name,
+        department: position.department,
+        businessLine: position.businessLine,
+        count: counts.get(position.id) ?? 0,
+      }))
+  },
+
+  createTask: async (taskData: Task): Promise<void> => {
+    await delay()
+    const tasks = mockStore.getTasks()
+    tasks.push(taskData)
+    mockStore.saveTasks(tasks)
+  },
+}

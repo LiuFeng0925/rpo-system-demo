@@ -1,0 +1,73 @@
+import type { ProcessTemplate } from '../../typings/template'
+
+export const processTemplates: ProcessTemplate[] = [
+  {
+    id: 'tpl-1',
+    name: '系统预置模板',
+    description: '适用于标准招聘流程的系统模板',
+    stages: [
+      {
+        stageId: 'stage-1',
+        stageName: '线索',
+        stageType: 'Lead',
+        order: 1,
+        displayFields: ['candidateName', 'gender', 'age', 'school', 'education', 'major'],
+        operations: ['move_to_next_stage', 'move_to_stage', 'archive'],
+      },
+      {
+        stageId: 'stage-2',
+        stageName: '筛选',
+        stageType: 'Screening',
+        order: 2,
+        displayFields: ['candidateName', 'gender', 'age', 'school', 'education', 'major', 'screener', 'screeningTime', 'screeningResult'],
+        operations: ['initiate_screening', 'move_to_next_stage', 'move_to_stage', 'archive'],
+      },
+      {
+        stageId: 'stage-3',
+        stageName: '笔试',
+        stageType: 'Exam',
+        order: 3,
+        displayFields: ['candidateName', 'gender', 'age', 'school', 'education', 'major', 'examTime', 'examScore', 'examStatus'],
+        operations: ['initiate_exam', 'move_to_next_stage', 'move_to_stage', 'archive'],
+      },
+      {
+        stageId: 'stage-4',
+        stageName: '面试',
+        stageType: 'Interview',
+        order: 4,
+        displayFields: ['candidateName', 'gender', 'age', 'school', 'education', 'major', 'interviewRound', 'interviewer', 'interviewTime', 'interviewResult'],
+        operations: ['schedule_interview', 'move_to_next_stage', 'move_to_stage', 'archive'],
+      },
+      {
+        stageId: 'stage-5',
+        stageName: 'Offer',
+        stageType: 'Offer',
+        order: 5,
+        displayFields: ['candidateName', 'gender', 'age', 'school', 'education', 'major', 'offerSentTime', 'offerSentStatus', 'offerAcceptStatus', 'offerSender'],
+        operations: ['mark_offer_status', 'move_to_next_stage', 'move_to_stage', 'archive'],
+      },
+      {
+        stageId: 'stage-6',
+        stageName: '入职',
+        stageType: 'Onboarding',
+        order: 6,
+        displayFields: ['candidateName', 'gender', 'age', 'school', 'education', 'major', 'onboardingTime', 'onboardingStatus'],
+        operations: ['mark_onboard_status', 'move_to_next_stage', 'move_to_stage', 'archive'],
+      },
+      {
+        stageId: 'stage-7',
+        stageName: '转正/过保',
+        stageType: 'Probation',
+        order: 7,
+        displayFields: ['candidateName', 'gender', 'age', 'school', 'education', 'major', 'probationEndTime', 'probationStatus'],
+        operations: ['mark_probation_status', 'archive'],
+      },
+    ],
+    linkedJobCount: 2,
+    enabled: true,
+    isSystem: true,
+    createdBy: '系统',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-03-18T09:00:00.000Z',
+  },
+]
