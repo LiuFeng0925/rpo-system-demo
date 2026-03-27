@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ToastList } from '../../components/Toast'
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../components/Settings/stageMeta'
 import { useToast } from '../../hooks/useToast'
 import { mockStore } from '../../mock/store'
+import { createStageInTemplate, getTemplateStageOccurrenceLabel } from '../../mock/templateStage'
 import { useStageStore } from '../../store/useStageStore'
 import { useTemplateStore } from '../../store/useTemplateStore'
 import type { Stage, StageType } from '../../typings/stage'
@@ -49,18 +50,33 @@ const defaultStageForm: StageFormState = {
   operations: [],
 }
 
-const mapStageToTemplate = (stage: Stage, order: number): StageInTemplate => ({
-  stageId: stage.id,
-  stageName: stage.name,
-  stageType: stage.type,
-  order,
-  displayFields: stage.displayFields,
-  operations: stage.operations,
-})
+const mapStageToTemplate = (stage: Stage, order: number): StageInTemplate => createStageInTemplate(stage, order)
 
 const summarize = (values: string[], labels: Record<string, string>) => {
   if (values.length === 0) return '-'
   return values.map(value => labels[value] ?? value).join('、')
+}
+
+const buildTemplateUsage = (templateId: string | null) => {
+  if (!templateId) {
+    return {
+      activeApplicationCount: 0,
+      activeStageCounts: new Map<string, number>(),
+    }
+  }
+
+  const activeApplications = mockStore.getApplications().filter(application => (
+    application.processTemplateId === templateId &&
+    application.status === 'active'
+  ))
+
+  return {
+    activeApplicationCount: activeApplications.length,
+    activeStageCounts: activeApplications.reduce((map, application) => {
+      map.set(application.currentTemplateStageId, (map.get(application.currentTemplateStageId) ?? 0) + 1)
+      return map
+    }, new Map<string, number>()),
+  }
 }
 
 const ProcessTemplateEditPage: React.FC = () => {
@@ -96,14 +112,29 @@ const ProcessTemplateEditPage: React.FC = () => {
   const [stageForm, setStageForm] = useState<StageFormState>(defaultStageForm)
   const [stageFormErrors, setStageFormErrors] = useState<StageFormErrors>({})
   const [savingStage, setSavingStage] = useState(false)
+  const initializedSourceRef = useRef<string | null>(null)
 
   useEffect(() => {
     void fetchStages()
     void fetchTemplates()
   }, [fetchStages, fetchTemplates])
 
+  const templateUsage = useMemo(
+    () => buildTemplateUsage(id),
+    [id],
+  )
+  const isTemplateInUse = !isNew && templateUsage.activeApplicationCount > 0
+
   useEffect(() => {
     if (!stages.length || !templates.length) return
+
+    const sourceKey = id
+      ? `edit:${id}`
+      : copyFrom
+        ? `copy:${copyFrom}`
+        : 'new'
+
+    if (initializedSourceRef.current === sourceKey) return
 
     if (id) {
       const template = templates.find(item => item.id === id)
@@ -113,6 +144,7 @@ const ProcessTemplateEditPage: React.FC = () => {
       setEnabled(template.enabled)
       setSelectedStages(template.stages.slice().sort((left, right) => left.order - right.order))
       setUsedCount(template.linkedJobCount)
+      initializedSourceRef.current = sourceKey
       return
     }
 
@@ -124,14 +156,16 @@ const ProcessTemplateEditPage: React.FC = () => {
       setEnabled(sourceTemplate.enabled)
       setSelectedStages(sourceTemplate.stages.slice().sort((left, right) => left.order - right.order))
       setUsedCount(0)
+      initializedSourceRef.current = sourceKey
       return
     }
 
     const leadStage = stages.find(stage => stage.type === 'Lead')
-    if (leadStage && selectedStages.length === 0) {
+    if (leadStage) {
       setSelectedStages([mapStageToTemplate(leadStage, 1)])
+      initializedSourceRef.current = sourceKey
     }
-  }, [copyFrom, id, selectedStages.length, stages, templates])
+  }, [copyFrom, id, stages, templates])
 
   useEffect(() => {
     setSelectedStages(current => {
@@ -148,7 +182,10 @@ const ProcessTemplateEditPage: React.FC = () => {
           return item
         }
         changed = true
-        return mapStageToTemplate(latest, item.order)
+        return {
+          ...mapStageToTemplate(latest, item.order),
+          templateStageId: item.templateStageId,
+        }
       })
       return changed ? next : current
     })
@@ -167,6 +204,12 @@ const ProcessTemplateEditPage: React.FC = () => {
 
   const removeStage = (index: number) => {
     if (index === 0) return
+    const targetStage = selectedStages[index]
+    if (!targetStage) return
+    if (isTemplateInUse && (templateUsage.activeStageCounts.get(targetStage.templateStageId) ?? 0) > 0) {
+      showError('当前环节仍有在途申请，无法删除')
+      return
+    }
     setSelectedStages(current => normalizeSequence(current.filter((_, itemIndex) => itemIndex !== index)))
   }
 
@@ -186,6 +229,12 @@ const ProcessTemplateEditPage: React.FC = () => {
       next.splice(targetIndex, 0, mapStageToTemplate(stage, 0))
       setSelectedStages(normalizeSequence(next))
       setFormErrors(current => ({ ...current, stages: undefined }))
+      resetDragState()
+      return
+    }
+
+    if (isTemplateInUse) {
+      showError('当前模板存在在途申请，不支持调整已有环节顺序')
       resetDragState()
       return
     }
@@ -237,6 +286,9 @@ const ProcessTemplateEditPage: React.FC = () => {
       const duplicated = stages.find(stage => stage.name === stageForm.name.trim() && stage.id !== editingStage?.id)
       if (duplicated) errors.name = '环节名称已存在'
     }
+    if (isTemplateInUse && editingStage && stageForm.type !== editingStage.type) {
+      errors.type = '当前模板存在在途申请，不支持修改已有环节类型'
+    }
     if (stageForm.type === 'Custom') errors.type = '请选择环节类型'
     if (stageForm.displayFields.length === 0) errors.displayFields = '请至少选择1个字段'
     if (stageForm.operations.length === 0) errors.operations = '请至少选择1个操作'
@@ -246,6 +298,10 @@ const ProcessTemplateEditPage: React.FC = () => {
 
   const handleSaveStage = async () => {
     if (!editingStage || !validateStageForm()) return
+    if (isTemplateInUse && stageForm.type !== editingStage.type) {
+      showError('当前模板存在在途申请，不支持修改已有环节类型')
+      return
+    }
     setSavingStage(true)
     try {
       await updateStage(editingStage.id, {
@@ -260,7 +316,12 @@ const ProcessTemplateEditPage: React.FC = () => {
       const latest = useStageStore.getState().stages.find(stage => stage.id === editingStage.id)
       if (latest) {
         setSelectedStages(current => current.map(item => (
-          item.stageId === latest.id ? mapStageToTemplate(latest, item.order) : item
+          item.stageId === latest.id
+            ? {
+                ...mapStageToTemplate(latest, item.order),
+                templateStageId: item.templateStageId,
+              }
+            : item
         )))
       }
       success('编辑成功')
@@ -344,6 +405,12 @@ const ProcessTemplateEditPage: React.FC = () => {
       {usedCount > 0 && (
         <div style={{ background: '#fef9e7', border: '1px solid #f6c90e', borderRadius: 8, padding: '10px 16px', marginBottom: 20, fontSize: 13, color: '#b45309' }}>
           ⚠️ 该模板已被 {usedCount} 个职位使用，修改后将对这些职位下申请的未走过环节立即生效，请谨慎操作
+        </div>
+      )}
+
+      {isTemplateInUse && (
+        <div style={{ background: '#fff7ed', border: '1px solid #fb923c', borderRadius: 8, padding: '10px 16px', marginBottom: 20, fontSize: 13, color: '#c2410c' }}>
+          当前模板存在 {templateUsage.activeApplicationCount} 条在途申请：允许在任意位置新增环节；仅可删除没有在途申请的环节；不支持调整已有环节顺序或修改已有环节类型
         </div>
       )}
 
@@ -433,11 +500,16 @@ const ProcessTemplateEditPage: React.FC = () => {
               {selectedStages.length === 0 ? (
                 <div className="empty" style={{ padding: 24 }}>请从左侧添加环节</div>
               ) : selectedStages.map((stage, index) => (
-                <React.Fragment key={`${stage.stageId}-${index}`}>
+                <React.Fragment key={stage.templateStageId}>
                   <div
                     draggable={index !== 0}
-                    onDragStart={() => {
+                    onDragStart={(event) => {
                       if (index === 0) return
+                      if (isTemplateInUse) {
+                        event.preventDefault()
+                        showError('当前模板存在在途申请，不支持调整已有环节顺序')
+                        return
+                      }
                       setDraggedFlowIndex(index)
                       setDraggedLibraryStageId(null)
                     }}
@@ -448,14 +520,14 @@ const ProcessTemplateEditPage: React.FC = () => {
                       marginBottom: 8,
                       background: '#fff',
                       border: '1px solid var(--border-color)',
-                      cursor: index === 0 ? 'default' : 'grab',
+                      cursor: index === 0 ? 'default' : isTemplateInUse ? 'not-allowed' : 'grab',
                       opacity: draggedFlowIndex === index ? 0.5 : 1,
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>{index + 1}.</span>
-                        <span style={{ fontWeight: 600 }}>{stage.stageName}</span>
+                        <span style={{ fontWeight: 600 }}>{getTemplateStageOccurrenceLabel(selectedStages, stage.templateStageId)}</span>
                         <span className="tag tag-default" style={{ fontSize: 11 }}>{STAGE_TYPE_LABELS[stage.stageType]}</span>
                         {index === 0 && <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>系统固定，不可删除</span>}
                       </div>
@@ -541,7 +613,7 @@ const ProcessTemplateEditPage: React.FC = () => {
                   style={{ width: '100%' }}
                   value={stageForm.type}
                   onChange={event => handleStageTypeChange(event.target.value as StageType)}
-                  disabled={editingStage.isSystem}
+                  disabled={editingStage.isSystem || isTemplateInUse}
                 >
                   <option value="Custom" disabled>请选择环节类型</option>
                   {(Object.entries(STAGE_TYPE_LABELS) as [StageType, string][])
@@ -550,6 +622,7 @@ const ProcessTemplateEditPage: React.FC = () => {
                       <option key={type} value={type}>{label}</option>
                     ))}
                 </select>
+                {isTemplateInUse && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 6 }}>当前模板存在在途申请，不支持修改已有环节类型</div>}
                 {stageFormErrors.type && <div className="form-error">{stageFormErrors.type}</div>}
               </div>
               <div className="form-item">

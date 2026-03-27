@@ -1,5 +1,6 @@
 import { nowIso } from '../domain'
 import { mockStore } from '../store'
+import { cloneTemplateStagesWithNewIds, normalizeTemplateStages } from '../templateStage'
 import type { ProcessTemplate } from '../../typings/template'
 
 const delay = (ms = 200) => new Promise(r => setTimeout(r, ms))
@@ -32,6 +33,7 @@ export const templateApi = {
       ...data,
       name: normalizedName,
       description: data.description.trim(),
+      stages: normalizeTemplateStages(data.stages),
       id: `tpl-${Date.now()}`,
       createdAt: now,
       updatedAt: now,
@@ -54,6 +56,7 @@ export const templateApi = {
       ...data,
       name: nextName ?? templates[idx].name,
       description: data.description?.trim() ?? templates[idx].description,
+      stages: data.stages ? normalizeTemplateStages(data.stages) : templates[idx].stages,
       updatedAt: nowIso(),
     }
     mockStore.saveTemplates(templates)
@@ -79,6 +82,7 @@ export const templateApi = {
       ...tpl,
       id: `tpl-${Date.now()}`,
       name: `${tpl.name} 副本`,
+      stages: cloneTemplateStagesWithNewIds(tpl.stages),
       isSystem: false,
       enabled: tpl.enabled,
       createdAt: now,

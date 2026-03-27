@@ -1,9 +1,12 @@
 import type {
   Application,
   ArchiveReason,
+  ExamRecord,
   InterviewRecord,
+  IntentResult,
   OfferRecord,
   OnboardingRecord,
+  OutreachStatus,
   ProbationRecord,
   ScreeningRecord,
   ScreeningResult,
@@ -14,8 +17,19 @@ import type { Position } from '../typings/position'
 import type { Stage } from '../typings/stage'
 import type { Task, TaskResult, TaskStatus } from '../typings/task'
 import type { User } from '../typings/user'
+import { findTemplateStageById, getTemplateStageOccurrenceLabel, sortTemplateStages } from './templateStage'
 
 export const TODO_TASK_STATUSES: TaskStatus[] = ['pending', 'in_progress']
+export const ASSESSMENT_DISPLAY_FIELDS = [
+  'assessmentType',
+  'assessmentInitiatedAt',
+  'assessmentDeadline',
+  'assessmentCompletedAt',
+  'assessmentScore',
+  'assessmentReport',
+] as const
+
+const LEGACY_EXAM_DISPLAY_FIELDS = ['examTime', 'examScore', 'examStatus'] as const
 
 const CHINA_TIME_ZONE = 'Asia/Shanghai'
 const CHINA_OFFSET_SUFFIX = '+08:00'
@@ -174,22 +188,25 @@ export const maskEmail = (email?: string): string => {
 }
 
 export const getCurrentStageRecord = (application: Application): StageRecord | undefined =>
-  application.stageRecords.find(record => record.endTime === null)
+  (application.stageRecords ?? []).find(record => record.endTime === null)
 
 export const getLatestScreeningRecord = (application: Application): ScreeningRecord | undefined =>
-  [...application.screeningRecords].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
+  [...(application.screeningRecords ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
+
+export const getLatestExamRecord = (application: Application): ExamRecord | undefined =>
+  [...(application.examRecords ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
 
 export const getLatestInterviewRecord = (application: Application): InterviewRecord | undefined =>
-  [...application.interviewRecords].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
+  [...(application.interviewRecords ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
 
 export const getLatestOfferRecord = (application: Application): OfferRecord | undefined =>
-  [...application.offerRecords].sort((a, b) => a.markedAt.localeCompare(b.markedAt)).at(-1)
+  [...(application.offerRecords ?? [])].sort((a, b) => a.markedAt.localeCompare(b.markedAt)).at(-1)
 
 export const getLatestOnboardingRecord = (application: Application): OnboardingRecord | undefined =>
-  [...application.onboardingRecords].sort((a, b) => a.markedAt.localeCompare(b.markedAt)).at(-1)
+  [...(application.onboardingRecords ?? [])].sort((a, b) => a.markedAt.localeCompare(b.markedAt)).at(-1)
 
 export const getLatestProbationRecord = (application: Application): ProbationRecord | undefined =>
-  [...application.probationRecords].sort((a, b) => a.markedAt.localeCompare(b.markedAt)).at(-1)
+  [...(application.probationRecords ?? [])].sort((a, b) => a.markedAt.localeCompare(b.markedAt)).at(-1)
 
 const getOfferDisplayTime = (record?: OfferRecord): string | null => {
   if (!record || record.status === 'pending') return null
@@ -206,31 +223,90 @@ const getProbationDisplayTime = (record?: ProbationRecord): string | null => {
   return record.completedAt ?? record.markedAt
 }
 
+export const assessmentTypeLabel = (type?: ExamRecord['examType'] | null): string => {
+  if (type === 'written') return '笔试'
+  if (type === 'ai') return 'AI面试'
+  return '-'
+}
+
+export const assessmentStatusLabel = (status?: ExamRecord['status'] | null): string => {
+  if (status === 'completed') return '已完成'
+  if (status === 'pending') return '待处理'
+  return '-'
+}
+
+export const outreachStatusLabel = (status?: OutreachStatus): string => {
+  if (status === 'connected') return '已建联'
+  if (status === 'pending') return '待建联'
+  if (status === 'in_progress') return '建联中'
+  if (status === 'failed') return '建联失败'
+  return '-'
+}
+
+export const intentResultLabel = (result?: IntentResult): string => {
+  if (result === 'accepted') return '接受'
+  if (result === 'rejected') return '拒绝'
+  return '-'
+}
+
+export const buildAssessmentReportUrl = (
+  record: Pick<ExamRecord, 'id' | 'applicationId' | 'examType'>,
+): string => {
+  const typeSegment = record.examType === 'ai' ? 'ai-interview' : 'written-test'
+  return `https://reports.example.com/${typeSegment}/${record.applicationId}/${record.id}`
+}
+
+export const normalizeAssessmentDisplayFields = (fields: string[]): string[] => {
+  const source = Array.from(new Set(fields.filter(Boolean)))
+  const next: string[] = []
+  let insertedAssessmentFields = false
+
+  source.forEach(field => {
+    if (LEGACY_EXAM_DISPLAY_FIELDS.includes(field as typeof LEGACY_EXAM_DISPLAY_FIELDS[number])) {
+      if (!insertedAssessmentFields) {
+        next.push(...ASSESSMENT_DISPLAY_FIELDS)
+        insertedAssessmentFields = true
+      }
+      return
+    }
+
+    next.push(field)
+  })
+
+  if (!insertedAssessmentFields && source.some(field => ASSESSMENT_DISPLAY_FIELDS.includes(field as typeof ASSESSMENT_DISPLAY_FIELDS[number]))) {
+    ASSESSMENT_DISPLAY_FIELDS.forEach(field => {
+      if (!next.includes(field)) {
+        next.push(field)
+      }
+    })
+  }
+
+  return Array.from(new Set(next))
+}
+
 export const getVisibleTemplateStages = (
   template: ProcessTemplate | undefined,
   application?: Application,
 ): StageInTemplate[] => {
   if (!template) return []
-  if (!application) return [...template.stages].sort((a, b) => a.order - b.order)
+  if (!application) return sortTemplateStages(template.stages)
 
-  const walkedStageIds: string[] = []
+  const walkedTemplateStageIds: string[] = []
   application.stageRecords
     .slice()
     .sort((a, b) => a.startTime.localeCompare(b.startTime))
     .forEach(record => {
-      if (!walkedStageIds.includes(record.stageId)) {
-        walkedStageIds.push(record.stageId)
+      if (!walkedTemplateStageIds.includes(record.templateStageId)) {
+        walkedTemplateStageIds.push(record.templateStageId)
       }
     })
 
-  const historicalStages = walkedStageIds
-    .map(stageId => template.stages.find(stage => stage.stageId === stageId))
+  const historicalStages = walkedTemplateStageIds
+    .map(templateStageId => findTemplateStageById(template, templateStageId))
     .filter(Boolean) as StageInTemplate[]
 
-  const futureStages = template.stages
-    .slice()
-    .sort((a, b) => a.order - b.order)
-    .filter(stage => !walkedStageIds.includes(stage.stageId))
+  const futureStages = sortTemplateStages(template.stages)
+    .filter(stage => !walkedTemplateStageIds.includes(stage.templateStageId))
 
   return [...historicalStages, ...futureStages]
 }
@@ -255,6 +331,12 @@ export const getApplicationFieldValue = (application: Application, field: string
       return application.major || '-'
     case 'tags':
       return [...application.attributes, ...application.risks].join('、')
+    case 'outreachStatus':
+      return outreachStatusLabel(application.outreachStatus)
+    case 'outreachInitiatedAt':
+      return formatDateTime(application.outreachInitiatedAt)
+    case 'intentResult':
+      return intentResultLabel(application.intentResult)
     case 'department':
       return application.department
     case 'position':
@@ -271,17 +353,39 @@ export const getApplicationFieldValue = (application: Application, field: string
       const feedback = getLatestScreeningRecord(application)?.feedbacks.find(item => item.submittedAt)
       return screeningResultLabel(feedback?.result ?? null)
     }
-    case 'examTime': {
-      const record = [...application.examRecords].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
+    case 'assessmentType': {
+      const record = getLatestExamRecord(application)
+      return assessmentTypeLabel(record?.examType)
+    }
+    case 'assessmentInitiatedAt': {
+      const record = getLatestExamRecord(application)
+      return formatDateTime(record?.createdAt)
+    }
+    case 'assessmentDeadline': {
+      const record = getLatestExamRecord(application)
       return formatDateTime(record?.deadline)
     }
+    case 'assessmentCompletedAt': {
+      const record = getLatestExamRecord(application)
+      return formatDateTime(record?.completedAt)
+    }
+    case 'assessmentScore': {
+      const record = getLatestExamRecord(application)
+      return record?.score === null || record?.score === undefined ? '-' : String(record.score)
+    }
+    case 'assessmentReport': {
+      const record = getLatestExamRecord(application)
+      return record?.reportUrl ? '查看报告' : '-'
+    }
+    case 'examTime': {
+      return getApplicationFieldValue(application, 'assessmentDeadline')
+    }
     case 'examScore': {
-      const record = [...application.examRecords].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
-      return record?.score ? String(record.score) : '-'
+      return getApplicationFieldValue(application, 'assessmentScore')
     }
     case 'examStatus': {
-      const record = [...application.examRecords].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
-      return record ? (record.status === 'completed' ? '已完成' : '待处理') : '-'
+      const record = getLatestExamRecord(application)
+      return assessmentStatusLabel(record?.status ?? null)
     }
     case 'interviewRound': {
       const record = getLatestInterviewRecord(application)
@@ -403,11 +507,45 @@ export const findStage = (stages: Stage[], stageId: string): Stage | undefined =
 export const findTemplate = (templates: ProcessTemplate[], templateId: string): ProcessTemplate | undefined =>
   templates.find(template => template.id === templateId)
 
+export const getTemplateStageFromTemplate = (
+  templates: ProcessTemplate[],
+  templateId: string,
+  templateStageId: string,
+): StageInTemplate | undefined => findTemplateStageById(findTemplate(templates, templateId), templateStageId)
+
 export const getStageFromTemplate = (
   templates: ProcessTemplate[],
   templateId: string,
   stageId: string,
 ): StageInTemplate | undefined => findTemplate(templates, templateId)?.stages.find(stage => stage.stageId === stageId)
+
+export const getTemplateStageDisplayName = (
+  template: ProcessTemplate | undefined,
+  templateStageId: string,
+): string => getTemplateStageOccurrenceLabel(template?.stages ?? [], templateStageId)
+
+export const getPositionDefaultAssigneeIds = (
+  position: Position | undefined | null,
+  templateStageId: string | null | undefined,
+): string[] => {
+  if (!position || !templateStageId) return []
+  return position.defaultStageAssignees.find(item => item.templateStageId === templateStageId)?.assigneeIds ?? []
+}
+
+export const getValidPositionDefaultAssigneeIds = (
+  position: Position | undefined | null,
+  templateStageId: string | null | undefined,
+  users: User[],
+): string[] => {
+  const validUserIds = new Set(
+    users
+      .filter(user => user.role === 'interviewer' && user.loginPreset)
+      .map(user => user.id),
+  )
+
+  return getPositionDefaultAssigneeIds(position, templateStageId)
+    .filter(userId => validUserIds.has(userId))
+}
 
 export const isActiveOfferStatus = (status: OfferRecord['status']): boolean => status === 'pending' || status === 'sent'
 

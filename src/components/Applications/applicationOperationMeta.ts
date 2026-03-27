@@ -22,15 +22,20 @@ export const APPLICATION_OPERATION_META: Record<string, ApplicationOperationMeta
     danger: true,
     successMessage: '操作成功',
   },
+  initiate_outreach: {
+    label: '发起建联',
+    bulk: true,
+    successMessage: '已同步建联结果',
+  },
   initiate_screening: {
     label: '发起筛选',
     bulk: true,
     successMessage: '已推送给面试官',
   },
   initiate_exam: {
-    label: '发起笔试/测评',
+    label: '发起考评',
     bulk: true,
-    successMessage: '已发起笔试/测评',
+    successMessage: '已发起考评',
   },
   schedule_interview: {
     label: '安排面试',

@@ -1,6 +1,7 @@
 import type { StageType } from './stage'
 
 export interface StageInTemplate {
+  templateStageId: string
   stageId: string
   stageName: string
   stageType: StageType

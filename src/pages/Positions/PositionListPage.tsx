@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import PositionFlowConfigModal, { type PositionFlowConfigSubmitValue } from '../../components/Positions/PositionFlowConfigModal'
 import { formatDate } from '../../mock/domain'
 import { usePositionStore } from '../../store/usePositionStore'
-import { useTemplateStore } from '../../store/useTemplateStore'
 import { useToast } from '../../hooks/useToast'
 import { ToastList } from '../../components/Toast'
 
-const departments = ['技术部', '售后部', '人力资源部', '财务部', '市场部']
 const businessLineByDepartment: Record<string, string> = {
   技术部: '技术线',
   售后部: '售后线',
@@ -27,48 +26,33 @@ const PositionListPage: React.FC = () => {
   const loading = usePositionStore(s => s.loading)
   const fetchPositions = usePositionStore(s => s.fetch)
   const createPosition = usePositionStore(s => s.create)
-  const templates = useTemplateStore(s => s.templates)
-  const fetchTemplates = useTemplateStore(s => s.fetch)
-  const { toasts, success } = useToast()
+  const { toasts, success, error: showError } = useToast()
 
   const [showModal, setShowModal] = useState(false)
-  const [form, setForm] = useState({ name: '', department: '', headcount: 1, processTemplateId: '' })
-  const [errors, setErrors] = useState<Record<string, string>>({})
 
   useEffect(() => {
     fetchPositions()
-    fetchTemplates()
-  }, [fetchPositions, fetchTemplates])
+  }, [fetchPositions])
 
-  const validate = () => {
-    const errs: Record<string, string> = {}
-    if (!form.name.trim()) errs.name = '请输入岗位名称'
-    if (!form.department) errs.department = '请选择所属部门'
-    if (form.headcount < 1) errs.headcount = '招聘人数至少为 1'
-    if (!form.processTemplateId) errs.processTemplateId = '请选择流程模板'
-    setErrors(errs)
-    return Object.keys(errs).length === 0
+  const handleCreate = async (payload: PositionFlowConfigSubmitValue) => {
+    try {
+      await createPosition({
+        name: payload.name.trim(),
+        department: payload.department,
+        businessLine: businessLineByDepartment[payload.department] ?? `${payload.department}业务线`,
+        headcount: payload.headcount,
+        processTemplateId: payload.processTemplateId,
+        processTemplateName: payload.processTemplateName,
+        defaultStageAssignees: payload.defaultStageAssignees,
+        status: 'open',
+      })
+      success('岗位创建成功')
+      setShowModal(false)
+    } catch (error) {
+      showError(error instanceof Error ? `创建失败：${error.message}` : '创建失败')
+      throw error
+    }
   }
-
-  const handleCreate = async () => {
-    if (!validate()) return
-    const tpl = templates.find(t => t.id === form.processTemplateId)
-    await createPosition({
-      name: form.name.trim(),
-      department: form.department,
-      businessLine: businessLineByDepartment[form.department] ?? `${form.department}业务线`,
-      headcount: form.headcount,
-      processTemplateId: form.processTemplateId,
-      processTemplateName: tpl?.name ?? '',
-      status: 'open',
-    })
-    success('岗位创建成功')
-    setShowModal(false)
-    setForm({ name: '', department: '', headcount: 1, processTemplateId: '' })
-    setErrors({})
-  }
-
-  const enabledTemplates = templates.filter(t => t.enabled)
 
   return (
     <div className="page">
@@ -111,53 +95,14 @@ const PositionListPage: React.FC = () => {
         </table>
       </div>
 
-      {/* 创建岗位弹窗 */}
-      {showModal && (
-        <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div className="modal" style={{ width: 480, background: '#fff', borderRadius: 'var(--radius-lg)', padding: '24px', boxShadow: '0 8px 32px rgba(0,0,0,0.12)' }}>
-            <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 24 }}>创建岗位</div>
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 14, marginBottom: 6, color: 'var(--text-secondary)' }}>岗位名称 <span style={{ color: 'var(--color-error)' }}>*</span></label>
-              <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} maxLength={50}
-                style={{ width: '100%', height: 36, padding: '0 12px', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-base)', fontSize: 14 }} />
-              {errors.name && <div className="form-error" style={{ color: 'var(--color-error)', fontSize: 12, marginTop: 4 }}>{errors.name}</div>}
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 14, marginBottom: 6, color: 'var(--text-secondary)' }}>所属部门 <span style={{ color: 'var(--color-error)' }}>*</span></label>
-              <select value={form.department} onChange={e => setForm({ ...form, department: e.target.value })}
-                style={{ width: '100%', height: 36, padding: '0 12px', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-base)', fontSize: 14 }}>
-                <option value="">请选择</option>
-                {departments.map(d => <option key={d} value={d}>{d}</option>)}
-              </select>
-              {errors.department && <div className="form-error" style={{ color: 'var(--color-error)', fontSize: 12, marginTop: 4 }}>{errors.department}</div>}
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 14, marginBottom: 6, color: 'var(--text-secondary)' }}>招聘人数 <span style={{ color: 'var(--color-error)' }}>*</span></label>
-              <input type="number" min={1} value={form.headcount} onChange={e => setForm({ ...form, headcount: Number(e.target.value) })}
-                style={{ width: '100%', height: 36, padding: '0 12px', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-base)', fontSize: 14 }} />
-              {errors.headcount && <div className="form-error" style={{ color: 'var(--color-error)', fontSize: 12, marginTop: 4 }}>{errors.headcount}</div>}
-            </div>
-
-            <div style={{ marginBottom: 24 }}>
-              <label style={{ display: 'block', fontSize: 14, marginBottom: 6, color: 'var(--text-secondary)' }}>流程模板 <span style={{ color: 'var(--color-error)' }}>*</span></label>
-              <select value={form.processTemplateId} onChange={e => setForm({ ...form, processTemplateId: e.target.value })}
-                style={{ width: '100%', height: 36, padding: '0 12px', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-base)', fontSize: 14 }}>
-                <option value="">请选择</option>
-                {enabledTemplates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
-              {errors.processTemplateId && <div className="form-error" style={{ color: 'var(--color-error)', fontSize: 12, marginTop: 4 }}>{errors.processTemplateId}</div>}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
-              <button className="btn btn-default" onClick={() => { setShowModal(false); setErrors({}) }}>取消</button>
-              <button className="btn btn-primary" onClick={handleCreate}>确定</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <PositionFlowConfigModal
+        open={showModal}
+        mode="create"
+        onClose={() => setShowModal(false)}
+        onSubmit={handleCreate}
+        onSuccess={success}
+        onError={showError}
+      />
     </div>
   )
 }

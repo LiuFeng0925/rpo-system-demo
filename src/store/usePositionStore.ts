@@ -7,6 +7,7 @@ interface PositionStore {
   loading: boolean
   fetch: () => Promise<void>
   create: (data: Omit<Position, 'id' | 'createdAt' | 'updatedAt' | 'createdBy' | 'ownerIds' | 'collaboratorIds'> & Partial<Pick<Position, 'ownerIds' | 'collaboratorIds'>>) => Promise<void>
+  updateFlowConfig: (id: string, data: Pick<Position, 'processTemplateId' | 'processTemplateName' | 'defaultStageAssignees'>) => Promise<void>
 }
 
 export const usePositionStore = create<PositionStore>((set) => ({
@@ -21,6 +22,12 @@ export const usePositionStore = create<PositionStore>((set) => ({
 
   create: async (data) => {
     await positionApi.create(data)
+    const positions = await positionApi.list()
+    set({ positions })
+  },
+
+  updateFlowConfig: async (id, data) => {
+    await positionApi.updateFlowConfig(id, data)
     const positions = await positionApi.list()
     set({ positions })
   },

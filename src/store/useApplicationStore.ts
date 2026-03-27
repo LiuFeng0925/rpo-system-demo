@@ -32,6 +32,7 @@ interface ApplicationStore {
   moveToNextStage: (ids: string[]) => Promise<void>
   moveToStage: (ids: string[], targetStageId: string) => Promise<void>
   archiveApps: (ids: string[], reason?: Application['archiveReason']) => Promise<void>
+  initiateOutreach: (ids: string[]) => Promise<void>
   initiateScreening: (ids: string[], assigneeIds: string[], note: string) => Promise<void>
   initiateExam: (ids: string[], examType: 'written' | 'ai', deadline: string) => Promise<void>
   scheduleAiInterview: (ids: string[], payload: { interviewType: string; deadline: string; questionBank: string }) => Promise<void>
@@ -119,6 +120,12 @@ export const useApplicationStore = create<ApplicationStore>((set) => ({
 
   archiveApps: async (ids, reason) => {
     await applicationApi.archiveApps(ids, reason)
+    const state = useApplicationStore.getState()
+    await state.fetch(state.selectedJobId ? { jobId: state.selectedJobId } : undefined)
+  },
+
+  initiateOutreach: async (ids) => {
+    await applicationApi.initiateOutreach(ids)
     const state = useApplicationStore.getState()
     await state.fetch(state.selectedJobId ? { jobId: state.selectedJobId } : undefined)
   },

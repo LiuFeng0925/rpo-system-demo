@@ -1,9 +1,11 @@
 import {
   addMinutesToIso,
+  buildAssessmentReportUrl,
   clone,
   findStage,
   findTemplate,
   getCurrentStageRecord,
+  getTemplateStageFromTemplate,
   isActiveOfferStatus,
   nowIso,
   offerStatusLabel,
@@ -29,8 +31,13 @@ import type { Task } from '../../typings/task'
 import type { Job } from '../../typings/application'
 import type { InterviewMethod } from '../../typings/interviewRound'
 import type { StageType } from '../../typings/stage'
+import type { ProcessTemplate, StageInTemplate } from '../../typings/template'
 
 const delay = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms))
+
+const getOrderedTemplateStages = (template: ProcessTemplate | undefined): StageInTemplate[] => (
+  template?.stages.slice().sort((left, right) => left.order - right.order) ?? []
+)
 
 const getOperator = () => {
   const currentUser = mockStore.getCurrentUser()
@@ -38,16 +45,44 @@ const getOperator = () => {
   return mockStore.getUsers().find(user => user.id === 'user-2') ?? mockStore.getUsers()[0]
 }
 
-const createStageRecord = (applicationId: string, stageId: string): StageRecord => {
-  const stage = findStage(mockStore.getStages(), stageId)
-  if (!stage) throw new Error('环节不存在')
+const getCurrentStageContext = (application: Application) => {
+  const currentStageRecord = getCurrentStageRecord(application)
+  if (!currentStageRecord) throw new Error('当前申请缺少有效环节记录')
+  const currentStage = findStage(mockStore.getStages(), currentStageRecord.stageId)
+  if (!currentStage) throw new Error('当前环节不存在')
+
+  return { currentStageRecord, currentStage }
+}
+
+const getCurrentTemplateStage = (application: Application, templates = mockStore.getTemplates()) => {
+  const template = findTemplate(templates, application.processTemplateId)
+  const currentTemplateStage = template?.stages.find(stage => stage.templateStageId === application.currentTemplateStageId)
+  if (!currentTemplateStage) throw new Error('当前流程节点不存在')
+
+  return { template, currentTemplateStage, orderedTemplateStages: getOrderedTemplateStages(template) }
+}
+
+const ensureCurrentStageOperation = (
+  application: Application,
+  operationId: string,
+  errorMessage: string,
+) => {
+  const context = getCurrentStageContext(application)
+  if (!context.currentStage.operations.includes(operationId)) {
+    throw new Error(errorMessage)
+  }
+  return context
+}
+
+const createStageRecord = (applicationId: string, templateStage: StageInTemplate): StageRecord => {
   const timestamp = nowIso()
   return {
     id: `stage-record-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     applicationId,
-    stageId: stage.id,
-    stageName: stage.name,
-    stageType: stage.type,
+    templateStageId: templateStage.templateStageId,
+    stageId: templateStage.stageId,
+    stageName: templateStage.stageName,
+    stageType: templateStage.stageType,
     startTime: timestamp,
     endTime: null,
     createdAt: timestamp,
@@ -180,8 +215,20 @@ const appendInteraction = (application: Application, content: string): Applicati
   ],
 })
 
+const syncIntentCommunicationDefaults = (application: Application, markedAt: string, content: string): Application => appendInteraction({
+  ...application,
+  outreachStatus: 'connected',
+  outreachInitiatedAt: markedAt,
+  intentResult: 'accepted',
+  updatedAt: markedAt,
+}, content)
+
 const applyStageEntryDefaults = (application: Application, stageType: StageType, markedAt: string): Application => {
   const operator = getOperator()
+
+  if (stageType === 'IntentCommunication') {
+    return syncIntentCommunicationDefaults(application, markedAt, '进入意向沟通环节，系统已自动同步建联结果')
+  }
 
   if (stageType === 'Offer') {
     const latestRecord = getLatestMarkedRecord(application.offerRecords)
@@ -300,7 +347,9 @@ export const applicationApi = {
       if (filters.stageId === 'archived') {
         applications = applications.filter(application => application.status === 'archived')
       } else {
-        applications = applications.filter(application => application.currentStageId === filters.stageId)
+        applications = applications.filter(application => (
+          application.currentTemplateStageId === filters.stageId || application.currentStageId === filters.stageId
+        ))
       }
     }
     if (filters?.status) applications = applications.filter(application => application.status === filters.status)
@@ -337,12 +386,12 @@ export const applicationApi = {
     if (duplicate) throw new Error('该候选人已在此岗位中')
 
     const template = findTemplate(mockStore.getTemplates(), position.processTemplateId)
-    const firstStage = template?.stages.slice().sort((a, b) => a.order - b.order)[0]
+    const firstStage = getOrderedTemplateStages(template)[0]
     if (!template || !firstStage) throw new Error('岗位未绑定有效流程模板')
 
     const existingProfile = applications.find(application => application.phone === payload.phone)?.candidateProfile
     const profile = createCandidateProfile({ ...payload, existingProfile })
-    const stageRecord = createStageRecord(`app-${Date.now()}`, firstStage.stageId)
+    const stageRecord = createStageRecord(`app-${Date.now()}`, firstStage)
     const timestamp = nowIso()
     const application: Application = {
       id: stageRecord.applicationId,
@@ -362,11 +411,15 @@ export const applicationApi = {
       isFullTime: profile.isFullTime,
       candidateProfile: profile,
       currentStageId: firstStage.stageId,
+      currentTemplateStageId: firstStage.templateStageId,
       processTemplateId: template.id,
       jobId: position.id,
       jobName: position.name,
       department: position.department,
       status: 'active',
+      outreachStatus: null,
+      outreachInitiatedAt: null,
+      intentResult: null,
       onboardingStatus: null,
       probationStatus: null,
       lockStatus: 'unlocked',
@@ -473,35 +526,33 @@ export const applicationApi = {
       if (!application) throw new Error('申请不存在')
       if (application.status === 'archived') throw new Error('已归档申请不能转移环节')
       if (application.lockStatus === 'locked') throw new Error('当前申请已被锁定，不能转移环节')
-      const template = findTemplate(templates, application.processTemplateId)
-      const orderedStages = template?.stages.slice().sort((a, b) => a.order - b.order) ?? []
-      const currentIndex = orderedStages.findIndex(stage => stage.stageId === application.currentStageId)
-      if (currentIndex === -1 || !orderedStages[currentIndex + 1]) {
+      const { orderedTemplateStages } = getCurrentTemplateStage(application, templates)
+      const currentIndex = orderedTemplateStages.findIndex(stage => stage.templateStageId === application.currentTemplateStageId)
+      if (currentIndex === -1 || !orderedTemplateStages[currentIndex + 1]) {
         throw new Error('当前环节已是最后一环，无法继续转移')
       }
     })
 
     ensureOfferStageEntryAllowed(applications, ids, application => {
-      const template = findTemplate(templates, application.processTemplateId)
-      const orderedStages = template?.stages.slice().sort((a, b) => a.order - b.order) ?? []
-      const currentIndex = orderedStages.findIndex(stage => stage.stageId === application.currentStageId)
-      return orderedStages[currentIndex + 1]?.stageType
+      const { orderedTemplateStages } = getCurrentTemplateStage(application, templates)
+      const currentIndex = orderedTemplateStages.findIndex(stage => stage.templateStageId === application.currentTemplateStageId)
+      return orderedTemplateStages[currentIndex + 1]?.stageType
     })
 
     const nextApplications = applications.map(application => {
       if (!ids.includes(application.id) || application.status === 'archived' || application.lockStatus === 'locked') {
         return application
       }
-      const template = findTemplate(templates, application.processTemplateId)
-      const orderedStages = template?.stages.slice().sort((a, b) => a.order - b.order) ?? []
-      const currentIndex = orderedStages.findIndex(stage => stage.stageId === application.currentStageId)
-      const nextStage = orderedStages[currentIndex + 1]
+      const { orderedTemplateStages } = getCurrentTemplateStage(application, templates)
+      const currentIndex = orderedTemplateStages.findIndex(stage => stage.templateStageId === application.currentTemplateStageId)
+      const nextStage = orderedTemplateStages[currentIndex + 1]
       if (!nextStage) return application
       const closed = closeCurrentStageRecord(application)
-      const nextRecord = createStageRecord(application.id, nextStage.stageId)
+      const nextRecord = createStageRecord(application.id, nextStage)
       const movedApplication = appendInteraction({
         ...closed,
         currentStageId: nextStage.stageId,
+        currentTemplateStageId: nextStage.templateStageId,
         updatedAt: nextRecord.createdAt,
         stageRecords: [...closed.stageRecords, nextRecord],
       }, `申请已转移到 ${nextStage.stageName}`)
@@ -513,33 +564,39 @@ export const applicationApi = {
   moveToStage: async (ids: string[], targetStageId: string): Promise<void> => {
     await delay()
     const currentApplications = mockStore.getApplications()
-    const targetStage = findStage(mockStore.getStages(), targetStageId)
-    if (!targetStage) throw new Error('目标环节不存在')
+    const templates = mockStore.getTemplates()
 
     ids.forEach(id => {
       const application = currentApplications.find(item => item.id === id)
       if (!application) throw new Error('申请不存在')
       if (application.status === 'archived') throw new Error('已归档申请不能转移环节')
       if (application.lockStatus === 'locked') throw new Error('当前申请已被锁定，不能转移环节')
-      if (application.currentStageId === targetStageId) throw new Error('目标环节不能与当前环节相同')
+      if (application.currentTemplateStageId === targetStageId || application.currentStageId === targetStageId) {
+        throw new Error('目标环节不能与当前环节相同')
+      }
     })
 
-    ensureOfferStageEntryAllowed(currentApplications, ids, () => targetStage.type)
+    ensureOfferStageEntryAllowed(currentApplications, ids, application => (
+      getTemplateStageFromTemplate(templates, application.processTemplateId, targetStageId)?.stageType
+    ))
 
     const applications = currentApplications.map(application => {
       if (!ids.includes(application.id) || application.status === 'archived' || application.lockStatus === 'locked') {
         return application
       }
+      const targetStage = getTemplateStageFromTemplate(templates, application.processTemplateId, targetStageId)
+      if (!targetStage) throw new Error('目标环节不存在')
       const closed = closeCurrentStageRecord(application)
-      const nextRecord = createStageRecord(application.id, targetStage.id)
+      const nextRecord = createStageRecord(application.id, targetStage)
       nextRecord.remark = 'HR 手动转移环节'
       const movedApplication = {
-        ...appendInteraction(closed, `申请已转移到 ${targetStage.name}`),
-        currentStageId: targetStage.id,
+        ...appendInteraction(closed, `申请已转移到 ${targetStage.stageName}`),
+        currentStageId: targetStage.stageId,
+        currentTemplateStageId: targetStage.templateStageId,
         updatedAt: nextRecord.createdAt,
         stageRecords: [...closed.stageRecords, nextRecord],
       }
-      return applyStageEntryDefaults(movedApplication, targetStage.type, nextRecord.createdAt)
+      return applyStageEntryDefaults(movedApplication, targetStage.stageType, nextRecord.createdAt)
     })
     saveApplications(applications)
   },
@@ -594,14 +651,13 @@ export const applicationApi = {
       const application = nextApplications.find(item => item.id === applicationId)
       if (!application) return
       if (application.status === 'archived') throw new Error('已归档申请不能发起筛选')
-      if (application.currentStageId !== 'stage-2') throw new Error('仅筛选环节可发起筛选')
-      const currentStageRecord = getCurrentStageRecord(application)
-      if (!currentStageRecord) throw new Error('当前申请缺少有效环节记录')
+      const { currentStageRecord } = ensureCurrentStageOperation(application, 'initiate_screening', '当前环节不可发起筛选')
 
       const record: ScreeningRecord = {
         id: `screening-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         applicationId,
         stageRecordId: currentStageRecord.id,
+        templateStageId: currentStageRecord.templateStageId,
         stageId: currentStageRecord.stageId,
         stageName: currentStageRecord.stageName,
         note,
@@ -634,6 +690,7 @@ export const applicationApi = {
           id: taskId,
           applicationId: application.id,
           stageRecordId: currentStageRecord.id,
+          templateStageId: currentStageRecord.templateStageId,
           type: 'screening',
           title: `筛选任务 - ${application.candidateName}`,
           description: note || '请完成候选人筛选反馈',
@@ -665,30 +722,58 @@ export const applicationApi = {
     saveApplicationsAndTasks(nextApplications, nextTasks)
   },
 
+  initiateOutreach: async (ids: string[]): Promise<void> => {
+    await delay()
+    const currentApplications = mockStore.getApplications()
+    ids.forEach(id => {
+      const application = currentApplications.find(item => item.id === id)
+      if (!application) return
+      if (application.status === 'archived') throw new Error('已归档申请不能发起建联')
+      ensureCurrentStageOperation(application, 'initiate_outreach', '当前环节不可发起建联')
+    })
+
+    const applications = currentApplications.map(application => {
+      if (!ids.includes(application.id) || application.status === 'archived') return application
+      return syncIntentCommunicationDefaults(application, nowIso(), '已同步建联结果')
+    })
+    saveApplications(applications)
+  },
+
   initiateExam: async (ids: string[], examType: 'written' | 'ai', deadline: string): Promise<void> => {
     await delay()
-    const applications = mockStore.getApplications().map(application => {
+    const currentApplications = mockStore.getApplications()
+    ids.forEach(id => {
+      const application = currentApplications.find(item => item.id === id)
+      if (!application) return
+      if (application.status === 'archived') throw new Error('已归档申请不能发起考评')
+      ensureCurrentStageOperation(application, 'initiate_exam', '当前环节不可发起考评')
+    })
+
+    const applications = currentApplications.map(application => {
       if (!ids.includes(application.id)) return application
-      const currentStageRecord = getCurrentStageRecord(application)
-      if (!currentStageRecord || application.currentStageId !== 'stage-3') return application
+      const { currentStageRecord } = ensureCurrentStageOperation(application, 'initiate_exam', '当前环节不可发起考评')
       const record: ExamRecord = {
         id: `exam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         applicationId: application.id,
         stageRecordId: currentStageRecord.id,
+        templateStageId: currentStageRecord.templateStageId,
         examType,
         deadline,
         status: 'pending',
+        completedAt: null,
+        reportUrl: '',
         createdById: getOperator().id,
         createdByName: getOperator().name,
-        remark: examType === 'ai' ? '已发起 AI 面试/测评' : '已发起笔试',
+        remark: '已发起考评',
         createdAt: nowIso(),
         updatedAt: nowIso(),
       }
+      record.reportUrl = buildAssessmentReportUrl(record)
       return appendInteraction({
         ...application,
         examRecords: [...application.examRecords, record],
         updatedAt: record.updatedAt,
-      }, record.remark ?? '已发起笔试')
+      }, record.remark ?? '已发起考评')
     })
     saveApplications(applications)
   },
@@ -707,20 +792,24 @@ export const applicationApi = {
         id: `exam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         applicationId: application.id,
         stageRecordId: currentStageRecord.id,
+        templateStageId: currentStageRecord.templateStageId,
         examType: 'ai',
         deadline: payload.deadline,
         status: 'pending',
+        completedAt: null,
+        reportUrl: '',
         createdById: getOperator().id,
         createdByName: getOperator().name,
-        remark: `已发起AI面试：${payload.interviewType} / ${payload.questionBank}`,
+        remark: `已发起考评：AI面试 / ${payload.interviewType} / ${payload.questionBank}`,
         createdAt: timestamp,
         updatedAt: timestamp,
       }
+      record.reportUrl = buildAssessmentReportUrl(record)
       return appendInteraction({
         ...application,
         examRecords: [...application.examRecords, record],
         updatedAt: timestamp,
-      }, `已发起AI面试：${payload.interviewType}`)
+      }, `已发起考评：AI面试 / ${payload.interviewType}`)
     })
     saveApplications(applications)
   },
@@ -744,14 +833,12 @@ export const applicationApi = {
     const users = mockStore.getUsers()
     const application = applications.find(item => item.id === applicationId)
     if (!application) throw new Error('申请不存在')
-    if (application.currentStageId !== 'stage-4') throw new Error('仅面试环节可安排面试')
+    const { currentStageRecord } = ensureCurrentStageOperation(application, 'schedule_interview', '当前环节不可安排面试')
 
     const round = rounds.find(item => item.id === payload.roundId)
     if (!round) throw new Error('面试轮次不存在')
     const form = forms.find(item => item.id === payload.evaluationFormId)
     if (!form) throw new Error('面试评价表不存在')
-    const currentStageRecord = getCurrentStageRecord(application)
-    if (!currentStageRecord) throw new Error('当前申请缺少有效环节记录')
 
     const timestamp = nowIso()
     const scheduledEnd = addMinutesToIso(payload.interviewTime, payload.duration)
@@ -759,6 +846,7 @@ export const applicationApi = {
       id: `interview-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       applicationId,
       stageRecordId: currentStageRecord.id,
+      templateStageId: currentStageRecord.templateStageId,
       stageId: currentStageRecord.stageId,
       stageName: currentStageRecord.stageName,
       roundId: round.id,
@@ -803,6 +891,7 @@ export const applicationApi = {
         id: taskId,
         applicationId: application.id,
         stageRecordId: currentStageRecord.id,
+        templateStageId: currentStageRecord.templateStageId,
         type: 'interview',
         title: `面试评价 - ${application.candidateName}`,
         description: payload.note ?? `${round.name}面试评价任务`,
@@ -896,6 +985,7 @@ export const applicationApi = {
         id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         applicationId: targetTask.applicationId,
         stageRecordId: targetTask.stageRecordId,
+        templateStageId: targetTask.templateStageId,
         type: 'interview' as const,
         title: `面试评价 - ${targetTask.candidateName}`,
         description: payload.note ?? `${round.name}面试评价任务`,
@@ -982,7 +1072,7 @@ export const applicationApi = {
     let applications = mockStore.getApplications()
     const target = applications.find(application => application.id === applicationId)
     if (!target) throw new Error('申请不存在')
-    if (target.currentStageId !== 'stage-5') throw new Error('仅 Offer 环节可标记 Offer 状态')
+    ensureCurrentStageOperation(target, 'mark_offer_status', '当前环节不可标记 Offer 状态')
     const conflict = isActiveOfferStatus(payload.status) ? getActiveOfferConflict(applications, target.candidateId, target.id) : undefined
     if (conflict) throw new Error(`该候选人已在 ${conflict.jobName} 保留有效 Offer`)
 
@@ -1034,7 +1124,12 @@ export const applicationApi = {
 
   markOnboardStatus: async (applicationId: string, payload: { status: Exclude<Application['onboardingStatus'], null>; markedAt: string; note: string }): Promise<void> => {
     await delay()
-    const applications = mockStore.getApplications().map(application => {
+    const currentApplications = mockStore.getApplications()
+    const target = currentApplications.find(application => application.id === applicationId)
+    if (!target) throw new Error('申请不存在')
+    ensureCurrentStageOperation(target, 'mark_onboard_status', '当前环节不可标记入职状态')
+
+    const applications = currentApplications.map(application => {
       if (application.id !== applicationId) return application
       const latestRecord = getLatestMarkedRecord(application.onboardingRecords)
       const record: OnboardingRecord = latestRecord
@@ -1074,7 +1169,12 @@ export const applicationApi = {
 
   markProbationStatus: async (applicationId: string, payload: { status: Exclude<Application['probationStatus'], null>; markedAt: string; note: string }): Promise<void> => {
     await delay()
-    const applications = mockStore.getApplications().map(application => {
+    const currentApplications = mockStore.getApplications()
+    const target = currentApplications.find(application => application.id === applicationId)
+    if (!target) throw new Error('申请不存在')
+    ensureCurrentStageOperation(target, 'mark_probation_status', '当前环节不可标记转正状态')
+
+    const applications = currentApplications.map(application => {
       if (application.id !== applicationId) return application
       const latestRecord = getLatestMarkedRecord(application.probationRecords)
       const record: ProbationRecord = latestRecord

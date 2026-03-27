@@ -13,12 +13,23 @@ import type {
 
 const stageMeta = {
   'stage-1': { name: '线索', type: 'Lead' as const },
+  'stage-intent': { name: '意向沟通', type: 'IntentCommunication' as const },
   'stage-2': { name: '筛选', type: 'Screening' as const },
-  'stage-3': { name: '笔试', type: 'Exam' as const },
+  'stage-3': { name: '考评', type: 'Exam' as const },
   'stage-4': { name: '面试', type: 'Interview' as const },
   'stage-5': { name: 'Offer', type: 'Offer' as const },
   'stage-6': { name: '入职', type: 'Onboarding' as const },
   'stage-7': { name: '转正/过保', type: 'Probation' as const },
+}
+
+const templateStageMeta: Partial<Record<keyof typeof stageMeta, string>> = {
+  'stage-1': 'tpl-1-stage-1',
+  'stage-2': 'tpl-1-stage-2',
+  'stage-3': 'tpl-1-stage-3',
+  'stage-4': 'tpl-1-stage-4',
+  'stage-5': 'tpl-1-stage-5',
+  'stage-6': 'tpl-1-stage-6',
+  'stage-7': 'tpl-1-stage-7',
 }
 
 const createProfile = (profile: CandidateProfile): CandidateProfile => profile
@@ -313,9 +324,13 @@ const createInteractions = (channel: string, owner: string): InteractionRecord[]
   },
 ]
 
+const getTemplateStageId = (stageId: keyof typeof stageMeta | string) => templateStageMeta[stageId as keyof typeof templateStageMeta] ?? `legacy-template-stage-${stageId}`
+const getStageIdFromStageRecordId = (stageRecordId: string) => stageRecordId.split('-').slice(-2).join('-')
+
 const createStageRecord = (applicationId: string, stageId: keyof typeof stageMeta, startTime: string, endTime: string | null): StageRecord => ({
   id: `${applicationId}-${stageId}`,
   applicationId,
+  templateStageId: getTemplateStageId(stageId),
   stageId,
   stageName: stageMeta[stageId].name,
   stageType: stageMeta[stageId].type,
@@ -324,6 +339,10 @@ const createStageRecord = (applicationId: string, stageId: keyof typeof stageMet
   createdAt: startTime,
   updatedAt: endTime ?? startTime,
 })
+
+type SeedScreeningRecord = Omit<ScreeningRecord, 'templateStageId'>
+type SeedInterviewRecord = Omit<InterviewRecord, 'templateStageId'>
+type SeedExamRecord = Omit<ExamRecord, 'templateStageId'>
 
 interface ApplicationSeed {
   id: string
@@ -335,15 +354,18 @@ interface ApplicationSeed {
   createdAt: string
   updatedAt: string
   stageHistory: Array<{ stageId: keyof typeof stageMeta; startTime: string; endTime: string | null }>
-  screeningRecords?: ScreeningRecord[]
-  interviewRecords?: InterviewRecord[]
-  examRecords?: ExamRecord[]
+  screeningRecords?: SeedScreeningRecord[]
+  interviewRecords?: SeedInterviewRecord[]
+  examRecords?: SeedExamRecord[]
   offerRecords?: OfferRecord[]
   onboardingRecords?: OnboardingRecord[]
   probationRecords?: ProbationRecord[]
   interactions?: InteractionRecord[]
   status?: Application['status']
   archiveReason?: Application['archiveReason']
+  outreachStatus?: Application['outreachStatus']
+  outreachInitiatedAt?: Application['outreachInitiatedAt']
+  intentResult?: Application['intentResult']
   onboardingStatus?: Application['onboardingStatus']
   probationStatus?: Application['probationStatus']
   lockStatus?: Application['lockStatus']
@@ -372,12 +394,16 @@ const createApplication = (seed: ApplicationSeed): Application => {
     isFullTime: profile.isFullTime,
     candidateProfile: profile,
     currentStageId: seed.currentStageId,
+    currentTemplateStageId: getTemplateStageId(seed.currentStageId),
     processTemplateId: 'tpl-1',
     jobId: seed.jobId,
     jobName: seed.jobName,
     department: seed.department,
     status: seed.status ?? 'active',
     archiveReason: seed.archiveReason,
+    outreachStatus: seed.outreachStatus ?? null,
+    outreachInitiatedAt: seed.outreachInitiatedAt ?? null,
+    intentResult: seed.intentResult ?? null,
     onboardingStatus: seed.onboardingStatus ?? null,
     probationStatus: seed.probationStatus ?? null,
     lockStatus: seed.lockStatus ?? 'unlocked',
@@ -388,9 +414,18 @@ const createApplication = (seed: ApplicationSeed): Application => {
     createdAt: seed.createdAt,
     updatedAt: seed.updatedAt,
     stageRecords: seed.stageHistory.map(item => createStageRecord(seed.id, item.stageId, item.startTime, item.endTime)),
-    examRecords: seed.examRecords ?? [],
-    screeningRecords: seed.screeningRecords ?? [],
-    interviewRecords: seed.interviewRecords ?? [],
+    examRecords: (seed.examRecords ?? []).map(record => ({
+      ...record,
+      templateStageId: getTemplateStageId(getStageIdFromStageRecordId(record.stageRecordId)),
+    })),
+    screeningRecords: (seed.screeningRecords ?? []).map(record => ({
+      ...record,
+      templateStageId: getTemplateStageId(record.stageId),
+    })),
+    interviewRecords: (seed.interviewRecords ?? []).map(record => ({
+      ...record,
+      templateStageId: getTemplateStageId(record.stageId),
+    })),
     offerRecords: seed.offerRecords ?? [],
     onboardingRecords: seed.onboardingRecords ?? [],
     probationRecords: seed.probationRecords ?? [],

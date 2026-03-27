@@ -13,10 +13,14 @@ import { useToast } from '../../hooks/useToast'
 import {
   formatDate,
   getApplicationFieldValue,
+  getLatestExamRecord,
   getLatestOfferRecord,
   getLatestOnboardingRecord,
   getLatestProbationRecord,
+  getTemplateStageDisplayName,
+  getValidPositionDefaultAssigneeIds,
   getVisibleTemplateStages,
+  normalizeAssessmentDisplayFields,
   nowIso,
   toChinaDateIso,
   toChinaDateTimeIso,
@@ -44,14 +48,20 @@ const FIELD_LABELS: Record<string, string> = {
   school: '学校',
   education: '学历',
   major: '专业',
-  phone: '手机',
+  phone: '手机号',
   applyTime: '申请时间',
+  outreachStatus: '建联状态',
+  outreachInitiatedAt: '建联发起时间',
+  intentResult: '意向结果',
   screener: '筛选人',
   screeningTime: '筛选时间',
   screeningResult: '筛选结论',
-  examScore: '笔试分数',
-  examTime: '笔试时间',
-  examStatus: '笔试状态',
+  assessmentType: '考评类型',
+  assessmentInitiatedAt: '发起时间',
+  assessmentDeadline: '截止时间',
+  assessmentCompletedAt: '考生完成时间',
+  assessmentScore: '考评得分',
+  assessmentReport: '考评报告',
   interviewRound: '面试轮次',
   interviewer: '面试官',
   interviewTime: '面试时间',
@@ -65,6 +75,32 @@ const FIELD_LABELS: Record<string, string> = {
   probationEndTime: '转正/过保时间',
   probationStatus: '转正/过保状态',
   tags: '标签',
+}
+
+const normalizeSavedFilters = (filters: Record<string, string>) => {
+  const next: Record<string, string> = {}
+
+  Object.entries(filters).forEach(([field, value]) => {
+    if (!value.trim()) return
+
+    if (field === 'examTime') {
+      next.assessmentDeadline = value
+      return
+    }
+
+    if (field === 'examScore') {
+      next.assessmentScore = value
+      return
+    }
+
+    if (field === 'examStatus') {
+      return
+    }
+
+    next[field] = value
+  })
+
+  return next
 }
 
 const ARCHIVE_REASONS: ArchiveReason[] = ['淘汰', '候选人拒绝 Offer', '候选人放弃入职', '其他']
@@ -85,6 +121,13 @@ const PROBATION_STATUS_OPTIONS: Array<{ value: Exclude<ProbationStatus, null>; l
   { value: 'completed', label: '已转正' },
   { value: 'left', label: '已离职' },
 ]
+
+const getSelectableInterviewers = () => (
+  mockStore.getUsers().filter(user => (
+    user.role === 'interviewer' &&
+    user.loginPreset
+  ))
+)
 const INTERVIEW_METHOD_LABELS: Record<InterviewMethod, string> = {
   Video: '视频',
   Phone: '电话',
@@ -96,7 +139,11 @@ const readSavedColumns = (key: string, fallback: string[]) => {
     const raw = localStorage.getItem(key)
     if (!raw) return fallback
     const parsed = JSON.parse(raw) as string[]
-    return parsed.length > 0 ? parsed : fallback
+    const normalized = normalizeAssessmentDisplayFields(parsed.length > 0 ? parsed : fallback)
+    if (raw !== JSON.stringify(normalized)) {
+      localStorage.setItem(key, JSON.stringify(normalized))
+    }
+    return normalized.length > 0 ? normalized : fallback
   } catch {
     return fallback
   }
@@ -106,14 +153,18 @@ const readSavedFilters = (key: string) => {
   try {
     const raw = localStorage.getItem(key)
     if (!raw) return {}
-    return JSON.parse(raw) as Record<string, string>
+    const normalized = normalizeSavedFilters(JSON.parse(raw) as Record<string, string>)
+    if (raw !== JSON.stringify(normalized)) {
+      localStorage.setItem(key, JSON.stringify(normalized))
+    }
+    return normalized
   } catch {
     return {}
   }
 }
 
 const normalizeFields = (fields: string[], fallback: string[]) => {
-  const source = fields.length > 0 ? fields : fallback
+  const source = normalizeAssessmentDisplayFields(fields.length > 0 ? fields : fallback)
   const unique = Array.from(new Set(source))
   return unique.includes('candidateName') ? unique : ['candidateName', ...unique]
 }
@@ -138,20 +189,26 @@ const getDefaultColumnWidth = (field: string) => {
 const buildStageTabs = (
   template: ProcessTemplate | undefined,
   applications: Application[],
-  stageLookup: Map<string, string>,
 ) => {
   const templateStages = getVisibleTemplateStages(template)
-  const templateStageIds = new Set(templateStages.map(stage => stage.stageId))
-  const extraStageIds = Array.from(new Set(
+  const templateStageIds = new Set(templateStages.map(stage => stage.templateStageId))
+  const extraTemplateStageIds = Array.from(new Set(
     applications
       .filter(application => application.status === 'active')
-      .map(application => application.currentStageId)
-      .filter(stageId => !templateStageIds.has(stageId)),
+      .map(application => application.currentTemplateStageId)
+      .filter(templateStageId => !templateStageIds.has(templateStageId)),
   ))
 
   const tabs = [
-    ...templateStages.map(stage => ({ id: stage.stageId, name: stage.stageName })),
-    ...extraStageIds.map(stageId => ({ id: stageId, name: stageLookup.get(stageId) ?? stageId })),
+    ...templateStages.map(stage => ({ id: stage.templateStageId, name: getTemplateStageDisplayName(template, stage.templateStageId) })),
+    ...extraTemplateStageIds.map(templateStageId => {
+      const matchingApplication = applications.find(application => application.currentTemplateStageId === templateStageId)
+      const currentStageRecord = matchingApplication?.stageRecords.find(record => record.endTime === null)
+      return {
+        id: templateStageId,
+        name: currentStageRecord?.stageName ?? templateStageId,
+      }
+    }),
   ]
 
   return [
@@ -175,6 +232,7 @@ const ApplicationListPage: React.FC = () => {
     moveToNextStage,
     moveToStage,
     archiveApps,
+    initiateOutreach,
     initiateScreening,
     initiateExam,
     scheduleAiInterview,
@@ -250,27 +308,24 @@ const ApplicationListPage: React.FC = () => {
   const resizeStateRef = useRef<{ field: string; startX: number; startWidth: number } | null>(null)
 
   const effectiveJobId = selectedJobId ?? jobs[0]?.id ?? null
-  const stageLookup = useMemo(
-    () => new Map(stages.map(stage => [stage.id, stage.name])),
-    [stages],
-  )
-  const currentPosition = useMemo(
-    () => mockStore.getPositions().find(position => position.id === effectiveJobId) ?? null,
-    [effectiveJobId],
-  )
+  const currentPosition = mockStore.getPositions().find(position => position.id === effectiveJobId) ?? null
   const currentTemplate = useMemo(
     () => templates.find(template => template.id === currentPosition?.processTemplateId),
     [currentPosition?.processTemplateId, templates],
   )
   const stageTabs = useMemo(
-    () => buildStageTabs(currentTemplate, applications, stageLookup),
-    [applications, currentTemplate, stageLookup],
+    () => buildStageTabs(currentTemplate, applications),
+    [applications, currentTemplate],
   )
   const effectiveStageId = preferredStageId && stageTabs.some(tab => tab.id === preferredStageId)
     ? preferredStageId
     : stageTabs[0]?.id ?? null
-  const currentStageConfig = effectiveStageId && effectiveStageId !== 'archived'
-    ? stages.find(stage => stage.id === effectiveStageId) ?? null
+  const currentTemplateStage = effectiveStageId && effectiveStageId !== 'archived'
+    ? currentTemplate?.stages.find(stage => stage.templateStageId === effectiveStageId)
+      ?? applications.find(application => application.currentTemplateStageId === effectiveStageId)?.stageRecords.find(record => record.endTime === null)
+    : null
+  const currentStageConfig = currentTemplateStage && 'stageId' in currentTemplateStage
+    ? stages.find(stage => stage.id === currentTemplateStage.stageId) ?? null
     : null
   const stageOperations = useMemo(
     () => (currentStageConfig?.operations ?? []).filter((operation): operation is ApplicationOperationId => operation in APPLICATION_OPERATION_META),
@@ -302,7 +357,7 @@ const ApplicationListPage: React.FC = () => {
       .filter(application => {
         if (effectiveStageId === 'archived') return application.status === 'archived'
         if (application.status === 'archived') return false
-        if (effectiveStageId) return application.currentStageId === effectiveStageId
+        if (effectiveStageId) return application.currentTemplateStageId === effectiveStageId
         return true
       })
       .filter(application => {
@@ -349,21 +404,18 @@ const ApplicationListPage: React.FC = () => {
   const rounds = mockStore.getRounds().filter(round => round.enabled)
   const forms = mockStore.getForms().filter(form => form.enabled)
   const interviewerOptions = useMemo(() => {
-    if (!actionApplication) return []
-    return mockStore.getUsers().filter(user => (
-      user.role === 'interviewer' &&
-      user.loginPreset &&
-      user.department === actionApplication.department
-    ))
+    return actionApplication ? getSelectableInterviewers() : []
   }, [actionApplication])
   const screeningAssignees = useMemo(() => {
-    if (!selectedApplications[0]) return []
-    return mockStore.getUsers().filter(user => (
-      user.role === 'interviewer' &&
-      user.loginPreset &&
-      user.department === selectedApplications[0].department
-    ))
+    return selectedApplications[0] ? getSelectableInterviewers() : []
   }, [selectedApplications])
+  const resolveDefaultAssigneeIds = useCallback((application: Application | null) => {
+    if (!application) return []
+
+    const selectableIds = new Set(getSelectableInterviewers().map(user => user.id))
+    return getValidPositionDefaultAssigneeIds(currentPosition, application.currentTemplateStageId, mockStore.getUsers())
+      .filter(userId => selectableIds.has(userId))
+  }, [currentPosition])
 
   const groupedJobs = useMemo(() => {
     const map = new Map<string, typeof jobs>()
@@ -629,7 +681,7 @@ const ApplicationListPage: React.FC = () => {
       jobId: effectiveJobId,
       ...payload,
     })
-    const firstStageId = currentTemplate?.stages.slice().sort((left, right) => left.order - right.order)[0]?.stageId ?? null
+    const firstStageId = currentTemplate?.stages.slice().sort((left, right) => left.order - right.order)[0]?.templateStageId ?? null
     setPreferredStageId(firstStageId)
     setSelectedIds(new Set())
     setDetailApplicationId(null)
@@ -666,6 +718,25 @@ const ApplicationListPage: React.FC = () => {
       return
     }
 
+    if (operation === 'initiate_outreach') {
+      setActionApplicationIds(ids)
+      setSubmittingAction(true)
+      void initiateOutreach(ids)
+        .then(async () => {
+          await refreshPageData()
+          clearHandledSelection(ids)
+          success('已同步建联结果')
+        })
+        .catch(error => {
+          showError(toErrorMessage(error))
+        })
+        .finally(() => {
+          setSubmittingAction(false)
+          resetActionState()
+        })
+      return
+    }
+
     const currentTimestamp = nowIso()
     const todayDate = formatDate(currentTimestamp)
     const todayDateTime = toDateTimeLocalValue(currentTimestamp)
@@ -679,6 +750,7 @@ const ApplicationListPage: React.FC = () => {
     }
 
     if (operation === 'schedule_interview') {
+      setInterviewerIds(resolveDefaultAssigneeIds(primaryApplication))
       setInterviewTime(todayDateTime)
     }
 
@@ -699,6 +771,10 @@ const ApplicationListPage: React.FC = () => {
     if (operation === 'mark_probation_status') {
       setProbationStatus(primaryApplication ? (getLatestProbationRecord(primaryApplication)?.status ?? primaryApplication.probationStatus ?? 'pending') : 'pending')
       setProbationMarkedAt(todayDate)
+    }
+
+    if (operation === 'initiate_screening') {
+      setScreeningAssigneeIds(resolveDefaultAssigneeIds(primaryApplication))
     }
 
     setActiveAction(operation)
@@ -772,7 +848,7 @@ const ApplicationListPage: React.FC = () => {
         if (examType === 'written' && !examPaper) throw new Error('请选择试卷/题库')
         if (examType === 'written' && Number(examDuration) <= 0) throw new Error('考试时长必须大于0')
         await initiateExam(actionApplicationIds, examType, ensureDateValue(examDeadline, true))
-        success(`已发起${examType === 'ai' ? 'AI面试' : '笔试/测评'}`)
+        success('已发起考评')
       }
 
       if (activeAction === 'schedule_interview') {
@@ -922,7 +998,7 @@ const ApplicationListPage: React.FC = () => {
                 <input
                   className="input"
                   style={{ width: 240 }}
-                  placeholder="搜索姓名 / 手机 / 邮箱"
+                  placeholder="搜索姓名 / 手机号 / 邮箱"
                   value={searchText}
                   onChange={event => setSearchText(event.target.value)}
                 />
@@ -935,7 +1011,7 @@ const ApplicationListPage: React.FC = () => {
               {stageTabs.map(tab => {
                 const count = tab.id === 'archived'
                   ? applications.filter(application => application.status === 'archived').length
-                  : applications.filter(application => application.status === 'active' && application.currentStageId === tab.id).length
+                  : applications.filter(application => application.status === 'active' && application.currentTemplateStageId === tab.id).length
                 const isActive = effectiveStageId === tab.id
                 return (
                   <button
@@ -1288,7 +1364,7 @@ const ApplicationListPage: React.FC = () => {
           {activeAction === 'initiate_exam' && (
             <>
               <div className="form-item">
-                <label className="form-label required">考试类型</label>
+                <label className="form-label required">考评类型</label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   {([
                     ['written', '笔试'],
@@ -1315,13 +1391,13 @@ const ApplicationListPage: React.FC = () => {
                     <input className="input" value={examPaper} onChange={event => setExamPaper(event.target.value)} placeholder="请输入试卷/题库名称" />
                   </div>
                   <div className="form-item">
-                    <label className="form-label required">考试时长（分钟）</label>
+                    <label className="form-label required">考评时长（分钟）</label>
                     <input className="input" type="number" min={1} value={examDuration} onChange={event => setExamDuration(event.target.value)} />
                   </div>
                 </>
               )}
               <div className="form-item">
-                <label className="form-label required">{examType === 'ai' ? '面试截止时间' : '考试截止时间'}</label>
+                <label className="form-label required">考评截止时间</label>
                 <input className="input" type="datetime-local" value={examDeadline} onChange={event => setExamDeadline(event.target.value)} />
               </div>
             </>
@@ -1544,6 +1620,23 @@ const ActionModal: React.FC<{
 const renderField = (application: Application, field: string) => {
   if (field === 'candidateName') {
     return <span style={{ fontWeight: 500, color: 'var(--primary-color)' }}>{application.candidateName}</span>
+  }
+
+  if (field === 'assessmentReport') {
+    const reportUrl = getLatestExamRecord(application)?.reportUrl
+    if (!reportUrl) return '-'
+
+    return (
+      <a
+        href={reportUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={event => event.stopPropagation()}
+        style={{ color: 'var(--primary-color)', textDecoration: 'none' }}
+      >
+        查看报告
+      </a>
+    )
   }
 
   if (field === 'tags') {

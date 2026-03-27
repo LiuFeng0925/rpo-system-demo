@@ -30,6 +30,7 @@ export const positionApi = {
     const currentUser = mockStore.getCurrentUser()
     const newPos: Position = {
       ...data,
+      defaultStageAssignees: data.defaultStageAssignees ?? [],
       id: `pos-${Date.now()}`,
       createdBy: currentUser?.id ?? 'unknown',
       ownerIds: data.ownerIds ?? (currentUser ? [currentUser.id] : []),
@@ -40,5 +41,23 @@ export const positionApi = {
     positions.push(newPos)
     mockStore.savePositions(positions)
     return newPos
+  },
+
+  updateFlowConfig: async (id: string, data: Pick<Position, 'processTemplateId' | 'processTemplateName' | 'defaultStageAssignees'>): Promise<Position> => {
+    await delay()
+    const positions = mockStore.getPositions()
+    const index = positions.findIndex(position => position.id === id)
+    if (index === -1) throw new Error('岗位不存在')
+
+    positions[index] = {
+      ...positions[index],
+      processTemplateId: data.processTemplateId,
+      processTemplateName: data.processTemplateName,
+      defaultStageAssignees: data.defaultStageAssignees,
+      updatedAt: nowIso(),
+    }
+
+    mockStore.savePositions(positions)
+    return positions[index]
   },
 }

@@ -19,6 +19,7 @@ export interface Task {
   id: string
   applicationId: string
   stageRecordId: string
+  templateStageId: string
   type: TaskType
   title: string
   description: string | null

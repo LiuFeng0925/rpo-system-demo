@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import {
+  assessmentStatusLabel,
+  assessmentTypeLabel,
   canViewApplication,
   formatDateTime,
   formatDateTimeRange,
@@ -57,7 +59,7 @@ interface TimelineItem {
   currentStatusClassName?: string
   canViewDetail?: boolean
   detailTitle?: string
-  detailFields?: Array<{ label: string; value: string }>
+  detailFields?: Array<{ label: string; value: React.ReactNode }>
 }
 
 interface CandidateInfoDraft {
@@ -173,17 +175,27 @@ const buildExamTimeline = (record: ExamRecord): TimelineItem => ({
   id: record.id,
   createdAt: record.createdAt,
   initiator: record.createdByName,
-  taskType: record.examType === 'ai' ? 'AI面试/测评' : '笔试/测评',
+  taskType: '考评',
   feedbackBy: record.createdByName,
-  feedbackAt: formatDateTime(record.updatedAt),
-  result: record.status === 'completed' ? '已完成' : '待处理',
+  feedbackAt: formatDateTime(record.completedAt ?? record.updatedAt),
+  result: assessmentStatusLabel(record.status),
   canViewDetail: true,
-  detailTitle: record.examType === 'ai' ? 'AI面试/测评详情' : '笔试/测评详情',
+  detailTitle: '考评详情',
   detailFields: [
-    { label: '考核类型', value: record.examType === 'ai' ? 'AI面试/测评' : '笔试/测评' },
+    { label: '考评类型', value: assessmentTypeLabel(record.examType) },
+    { label: '发起时间', value: formatDateTime(record.createdAt) },
     { label: '截止时间', value: formatDateTime(record.deadline) },
-    { label: '状态', value: record.status === 'completed' ? '已完成' : '待处理' },
-    { label: '分数', value: record.score === null || record.score === undefined ? '-' : String(record.score) },
+    { label: '考生完成时间', value: formatDateTime(record.completedAt) },
+    { label: '考评得分', value: record.score === null || record.score === undefined ? '-' : String(record.score) },
+    {
+      label: '考评报告',
+      value: record.reportUrl ? (
+        <a href={record.reportUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary-color)', textDecoration: 'none' }}>
+          查看报告
+        </a>
+      ) : '-',
+    },
+    { label: '状态', value: assessmentStatusLabel(record.status) },
     { label: '备注', value: record.remark || '-' },
   ],
 })

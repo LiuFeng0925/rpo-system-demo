@@ -8,6 +8,8 @@ export type ScreeningResult = 'pass' | 'fail' | 'pending'
 export type OfferStatus = 'pending' | 'sent' | 'accepted' | 'rejected' | 'cancelled'
 export type OnboardingStatus = 'pending' | 'completed' | 'no_show' | null
 export type ProbationStatus = 'pending' | 'completed' | 'left' | null
+export type OutreachStatus = 'pending' | 'in_progress' | 'connected' | 'failed' | null
+export type IntentResult = 'accepted' | 'rejected' | null
 export type LockStatus = 'unlocked' | 'locked'
 export type InteractionType = 'communication' | 'internal_note'
 
@@ -82,6 +84,7 @@ export interface InteractionRecord {
 export interface StageRecord {
   id: string
   applicationId: string
+  templateStageId: string
   stageId: string
   stageName: string
   stageType: StageType
@@ -96,10 +99,13 @@ export interface ExamRecord {
   id: string
   applicationId: string
   stageRecordId: string
+  templateStageId: string
   examType: 'written' | 'ai'
   deadline: string
   status: 'pending' | 'completed'
   score?: number | null
+  completedAt?: string | null
+  reportUrl?: string | null
   createdById: string
   createdByName: string
   remark?: string
@@ -126,6 +132,7 @@ export interface ScreeningRecord {
   id: string
   applicationId: string
   stageRecordId: string
+  templateStageId: string
   stageId: string
   stageName: string
   note: string
@@ -156,6 +163,7 @@ export interface InterviewRecord {
   id: string
   applicationId: string
   stageRecordId: string
+  templateStageId: string
   stageId: string
   stageName: string
   roundId: string
@@ -229,12 +237,16 @@ export interface Application {
   isFullTime: boolean
   candidateProfile: CandidateProfile
   currentStageId: string
+  currentTemplateStageId: string
   processTemplateId: string
   jobId: string
   jobName: string
   department: string
   status: ApplicationStatus
   archiveReason?: ArchiveReason
+  outreachStatus: OutreachStatus
+  outreachInitiatedAt?: string | null
+  intentResult: IntentResult
   onboardingStatus: OnboardingStatus
   probationStatus: ProbationStatus
   lockStatus: LockStatus

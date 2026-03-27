@@ -5,6 +5,7 @@ import { useStageStore } from '../../store/useStageStore'
 import { useToast } from '../../hooks/useToast'
 import { ToastList } from '../../components/Toast'
 import { formatDateTime } from '../../mock/domain'
+import { getTemplateStageOccurrenceLabel } from '../../mock/templateStage'
 import type { ProcessTemplate } from '../../typings/template'
 
 const PAGE_SIZE = 10
@@ -12,7 +13,7 @@ const PAGE_SIZE = 10
 const buildStageFlowText = (template: ProcessTemplate) => template.stages
   .slice()
   .sort((left, right) => left.order - right.order)
-  .map(stage => stage.stageName)
+  .map(stage => getTemplateStageOccurrenceLabel(template.stages, stage.templateStageId))
   .join(' → ')
 
 const ProcessTemplateListPage: React.FC = () => {
@@ -233,7 +234,7 @@ const ProcessTemplateListPage: React.FC = () => {
             <div style={{ overflowX: 'auto', paddingBottom: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0 24px', minWidth: 'max-content' }}>
                 {previewTarget.stages.slice().sort((left, right) => left.order - right.order).map((stage, index) => (
-                  <React.Fragment key={`${stage.stageId}-${index}`}>
+                  <React.Fragment key={stage.templateStageId}>
                     <div style={{
                       background: 'var(--primary-bg-light)',
                       border: '1px solid var(--primary-selected-bg)',
@@ -242,7 +243,9 @@ const ProcessTemplateListPage: React.FC = () => {
                       textAlign: 'center',
                       minWidth: 96,
                     }}>
-                      <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--primary-color)' }}>{stage.stageName}</div>
+                      <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--primary-color)' }}>
+                        {getTemplateStageOccurrenceLabel(previewTarget.stages, stage.templateStageId)}
+                      </div>
                       <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>{stage.stageType}</div>
                     </div>
                     {index < previewTarget.stages.length - 1 && (

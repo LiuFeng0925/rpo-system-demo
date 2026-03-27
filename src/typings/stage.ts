@@ -1,4 +1,4 @@
-export type StageType = 'Lead' | 'Screening' | 'Exam' | 'Interview' | 'Offer' | 'Onboarding' | 'Probation' | 'Custom'
+export type StageType = 'Lead' | 'IntentCommunication' | 'Screening' | 'Exam' | 'Interview' | 'Offer' | 'Onboarding' | 'Probation' | 'Custom'
 
 export interface Stage {
   id: string
