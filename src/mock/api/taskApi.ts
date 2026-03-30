@@ -1,4 +1,4 @@
-import { canViewTask, clone, findUser, isTodoTask, mapConclusionToTaskResult, nowIso } from '../domain'
+import { canViewTask, clone, deriveInterviewRecordAfterEvaluationSubmit, deriveScreeningRecordAfterTaskSubmit, findUser, isTodoTask, mapConclusionToTaskResult, nowIso } from '../domain'
 import { mockStore } from '../store'
 import type { Application, ScreeningResult } from '../../typings/application'
 import type { Task, TaskStatus, TaskType } from '../../typings/task'
@@ -241,20 +241,12 @@ export const taskApi = {
         screeningRecords: application.screeningRecords.map(record => (
           record.id !== task.screeningRecordId
             ? record
-            : {
-                ...record,
-                feedbacks: record.feedbacks.map(item => (
-                  item.taskId === task.id
-                    ? {
-                        ...item,
-                        result: screeningResult,
-                        comment: payload.comment,
-                        submittedAt: timestamp,
-                      }
-                    : item
-                )),
-                updatedAt: timestamp,
-              }
+            : deriveScreeningRecordAfterTaskSubmit(record, {
+                taskId: task.id,
+                result: screeningResult,
+                comment: payload.comment,
+                submittedAt: timestamp,
+              })
         )),
         updatedAt: timestamp,
       }
@@ -390,8 +382,6 @@ export const taskApi = {
     }
 
     const nextTasks = updateTaskInCollection(tasks, nextTask)
-    const interviewTasks = nextTasks.filter(item => item.interviewRecordId === task.interviewRecordId)
-    const allCompleted = interviewTasks.length > 0 && interviewTasks.every(item => item.status === 'completed')
 
     const applications = mockStore.getApplications().map(application => {
       if (application.id !== task.applicationId) return application
@@ -400,22 +390,13 @@ export const taskApi = {
         interviewRecords: application.interviewRecords.map(record => (
           record.id !== task.interviewRecordId
             ? record
-            : {
-                ...record,
-                status: allCompleted ? 'completed' : record.status,
-                evaluations: record.evaluations.map(item => (
-                  item.taskId === task.id
-                    ? {
-                        ...item,
-                        conclusion: payload.conclusion,
-                        summary: payload.summary,
-                        dimensionScores: payload.dimensions,
-                        submittedAt: timestamp,
-                      }
-                    : item
-                )),
-                updatedAt: timestamp,
-              }
+            : deriveInterviewRecordAfterEvaluationSubmit(record, {
+                taskId: task.id,
+                conclusion: payload.conclusion,
+                summary: payload.summary,
+                dimensions: payload.dimensions,
+                submittedAt: timestamp,
+              })
         )),
         updatedAt: timestamp,
       }
