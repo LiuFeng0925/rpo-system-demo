@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ApplicationDetail from '../../components/Applications/ApplicationDetail'
 import CreateApplicationModal, { type CreateApplicationFormValue } from '../../components/Applications/CreateApplicationModal'
+import MultiSelectDropdown from '../../components/MultiSelectDropdown'
 import {
   APPLICATION_OPERATION_META,
   getApplicationOperationLabel,
@@ -32,7 +33,7 @@ import { useAuthStore } from '../../store/useAuthStore'
 import { useStageStore } from '../../store/useStageStore'
 import { useTaskStore } from '../../store/useTaskStore'
 import { useTemplateStore } from '../../store/useTemplateStore'
-import type { Application, ArchiveReason, OfferStatus, OnboardingStatus, ProbationStatus } from '../../typings/application'
+import type { Application, ArchiveReason, OnboardingStatus, ProbationStatus } from '../../typings/application'
 import type { InterviewMethod } from '../../typings/interviewRound'
 import type { Task } from '../../typings/task'
 import type { ProcessTemplate } from '../../typings/template'
@@ -104,12 +105,15 @@ const normalizeSavedFilters = (filters: Record<string, string>) => {
 }
 
 const ARCHIVE_REASONS: ArchiveReason[] = ['淘汰', '候选人拒绝 Offer', '候选人放弃入职', '其他']
-const OFFER_STATUS_OPTIONS: Array<{ value: OfferStatus; label: string }> = [
-  { value: 'pending', label: '待发 Offer' },
-  { value: 'sent', label: '已发' },
-  { value: 'accepted', label: '已接受' },
-  { value: 'rejected', label: '已拒绝' },
-  { value: 'cancelled', label: '已作废' },
+const OFFER_SEND_STATUS_OPTIONS: Array<{ value: 'pending' | 'sent' | 'cancelled'; label: string }> = [
+  { value: 'pending', label: '待发送' },
+  { value: 'sent', label: '已发送' },
+  { value: 'cancelled', label: '已取消' },
+]
+const OFFER_RESPONSE_RESULT_OPTIONS: Array<{ value: 'pending' | 'accepted' | 'rejected'; label: string }> = [
+  { value: 'pending', label: '未答复' },
+  { value: 'accepted', label: '接受' },
+  { value: 'rejected', label: '拒绝' },
 ]
 const ONBOARD_STATUS_OPTIONS: Array<{ value: Exclude<OnboardingStatus, null>; label: string }> = [
   { value: 'pending', label: '待入职' },
@@ -233,6 +237,7 @@ const ApplicationListPage: React.FC = () => {
     moveToStage,
     archiveApps,
     initiateOutreach,
+    recordOutreach,
     initiateScreening,
     initiateExam,
     scheduleAiInterview,
@@ -241,6 +246,8 @@ const ApplicationListPage: React.FC = () => {
     markOfferStatus,
     markOnboardStatus,
     markProbationStatus,
+    recordScreening,
+    recordInterview,
   } = useApplicationStore()
   const stages = useStageStore(state => state.stages)
   const fetchStages = useStageStore(state => state.fetch)
@@ -274,8 +281,14 @@ const ApplicationListPage: React.FC = () => {
 
   const [moveToStageTarget, setMoveToStageTarget] = useState('')
   const [archiveReason, setArchiveReason] = useState<ArchiveReason>('其他')
+  const [outreachStatus, setOutreachStatus] = useState<'pending' | 'request_sent' | 'connected' | 'failed'>('connected')
+  const [outreachIntentResult, setOutreachIntentResult] = useState<'accepted' | 'rejected' | 'unknown'>('accepted')
+  const [outreachRemark, setOutreachRemark] = useState('')
   const [screeningAssigneeIds, setScreeningAssigneeIds] = useState<string[]>([])
   const [screeningNote, setScreeningNote] = useState('')
+  const [recordScreeningStatus, setRecordScreeningStatus] = useState<'pending' | 'completed' | 'cancelled'>('pending')
+  const [recordScreeningResult, setRecordScreeningResult] = useState<'pass' | 'fail' | 'pending'>('pending')
+  const [recordScreeningResultAt, setRecordScreeningResultAt] = useState('')
   const [examType, setExamType] = useState<'written' | 'ai'>('written')
   const [examPaper, setExamPaper] = useState('')
   const [examDuration, setExamDuration] = useState('60')
@@ -292,9 +305,14 @@ const ApplicationListPage: React.FC = () => {
   const [meetingLink, setMeetingLink] = useState('')
   const [meetingLocation, setMeetingLocation] = useState('')
   const [interviewNote, setInterviewNote] = useState('')
+  const [recordInterviewStatus, setRecordInterviewStatus] = useState<'scheduled' | 'completed' | 'cancelled'>('scheduled')
+  const [recordInterviewResult, setRecordInterviewResult] = useState<'pass' | 'fail' | 'pending' | 'no_show'>('pending')
+  const [recordInterviewResultAt, setRecordInterviewResultAt] = useState('')
   const [editingInterviewTaskId, setEditingInterviewTaskId] = useState<string | null>(null)
-  const [offerStatus, setOfferStatus] = useState<OfferStatus>('sent')
-  const [offerMarkedAt, setOfferMarkedAt] = useState('')
+  const [offerSendStatus, setOfferSendStatus] = useState<'pending' | 'sent' | 'cancelled'>('pending')
+  const [offerSentAt, setOfferSentAt] = useState('')
+  const [offerResponseResult, setOfferResponseResult] = useState<'pending' | 'accepted' | 'rejected'>('pending')
+  const [offerResponseAt, setOfferResponseAt] = useState('')
   const [offerNote, setOfferNote] = useState('')
   const [onboardStatus, setOnboardStatus] = useState<Exclude<OnboardingStatus, null>>('pending')
   const [onboardMarkedAt, setOnboardMarkedAt] = useState('')
@@ -427,6 +445,30 @@ const ApplicationListPage: React.FC = () => {
     return Array.from(map.entries())
   }, [jobs])
 
+  const rowActionOperation = useMemo<ApplicationOperationId | null>(() => {
+    if (!currentStageConfig) return null
+
+    switch (currentStageConfig.type) {
+      case 'IntentCommunication':
+        return currentStageConfig.operations.includes('initiate_outreach') || currentStageConfig.operations.includes('record_outreach')
+          ? 'record_outreach'
+          : null
+      case 'Screening':
+        return 'record_screening'
+      case 'Interview':
+        return 'record_interview'
+      case 'Offer':
+        return 'mark_offer_status'
+      case 'Onboarding':
+        return 'mark_onboard_status'
+      case 'Probation':
+        return 'mark_probation_status'
+      default:
+        return null
+    }
+  }, [currentStageConfig])
+
+
   const refreshPageData = useCallback(async () => {
     await Promise.all([
       fetchJobs(),
@@ -460,13 +502,6 @@ const ApplicationListPage: React.FC = () => {
     const resetTimer = window.setTimeout(() => setPage(1), 0)
     return () => window.clearTimeout(resetTimer)
   }, [debouncedSearch, effectiveJobId, effectiveStageId, fieldFilters, sortDirection, sortField])
-
-  useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      void refreshPageData()
-    }, 30_000)
-    return () => window.clearInterval(intervalId)
-  }, [refreshPageData])
 
   useEffect(() => {
     if (!detailApplicationId) return undefined
@@ -600,8 +635,14 @@ const ApplicationListPage: React.FC = () => {
     setActionApplicationIds([])
     setMoveToStageTarget('')
     setArchiveReason('其他')
+    setOutreachStatus('connected')
+    setOutreachIntentResult('accepted')
+    setOutreachRemark('')
     setScreeningAssigneeIds([])
     setScreeningNote('')
+    setRecordScreeningStatus('pending')
+    setRecordScreeningResult('pending')
+    setRecordScreeningResultAt('')
     setExamType('written')
     setExamPaper('')
     setExamDuration('60')
@@ -618,9 +659,14 @@ const ApplicationListPage: React.FC = () => {
     setMeetingLink('')
     setMeetingLocation('')
     setInterviewNote('')
+    setRecordInterviewStatus('scheduled')
+    setRecordInterviewResult('pending')
+    setRecordInterviewResultAt('')
     setEditingInterviewTaskId(null)
-    setOfferStatus('sent')
-    setOfferMarkedAt('')
+    setOfferSendStatus('pending')
+    setOfferSentAt('')
+    setOfferResponseResult('pending')
+    setOfferResponseAt('')
     setOfferNote('')
     setOnboardStatus('pending')
     setOnboardMarkedAt('')
@@ -754,13 +800,34 @@ const ApplicationListPage: React.FC = () => {
       setInterviewTime(todayDateTime)
     }
 
+    if (operation === 'record_interview') {
+      const latestRecord = primaryApplication?.interviewRecords.at(-1) ?? null
+      setInterviewRoundId(latestRecord?.roundId ?? rounds[0]?.id ?? '')
+      setInterviewerIds(
+        latestRecord?.interviewers.map(item => item.interviewerId) ?? resolveDefaultAssigneeIds(primaryApplication),
+      )
+      setInterviewMethod(latestRecord?.interviewMethod ?? 'Video')
+      setInterviewTime(latestRecord ? toDateTimeLocalValue(latestRecord.scheduledStart) : todayDateTime)
+      setInterviewDuration(String(latestRecord?.duration ?? 60))
+      setInterviewFormId(latestRecord?.evaluationFormId ?? forms[0]?.id ?? '')
+      setMeetingLink(latestRecord?.meetingLink ?? '')
+      setMeetingLocation(latestRecord?.meetingLocation ?? '')
+      setInterviewNote(latestRecord?.note ?? '')
+      setRecordInterviewStatus(latestRecord?.status ?? 'scheduled')
+      setRecordInterviewResult(latestRecord?.finalResult ?? 'pending')
+      setRecordInterviewResultAt(latestRecord?.resultAt ? toDateTimeLocalValue(latestRecord.resultAt) : todayDateTime)
+    }
+
     if (operation === 'schedule_ai_interview') {
       setAiInterviewDeadline(todayDateTime)
     }
 
     if (operation === 'mark_offer_status') {
-      setOfferStatus(primaryApplication ? (getLatestOfferRecord(primaryApplication)?.status ?? 'pending') : 'pending')
-      setOfferMarkedAt(todayDate)
+      const latestOfferRecord = primaryApplication ? getLatestOfferRecord(primaryApplication) : null
+      setOfferSendStatus(latestOfferRecord?.sendStatus ?? 'pending')
+      setOfferSentAt(latestOfferRecord?.sentAt ? toDateTimeLocalValue(latestOfferRecord.sentAt) : todayDateTime)
+      setOfferResponseResult(latestOfferRecord?.responseResult ?? 'pending')
+      setOfferResponseAt(latestOfferRecord?.responseAt ? toDateTimeLocalValue(latestOfferRecord.responseAt) : todayDateTime)
     }
 
     if (operation === 'mark_onboard_status') {
@@ -775,6 +842,23 @@ const ApplicationListPage: React.FC = () => {
 
     if (operation === 'initiate_screening') {
       setScreeningAssigneeIds(resolveDefaultAssigneeIds(primaryApplication))
+    }
+
+    if (operation === 'record_outreach') {
+      setOutreachStatus(primaryApplication?.outreachStatus ?? 'connected')
+      setOutreachIntentResult(primaryApplication?.intentResult ?? 'accepted')
+      setOutreachRemark(primaryApplication?.outreachRemark ?? '')
+    }
+
+    if (operation === 'record_screening') {
+      const latestRecord = primaryApplication?.screeningRecords.at(-1) ?? null
+      setScreeningAssigneeIds(
+        latestRecord?.participants.map(item => item.assigneeId) ?? resolveDefaultAssigneeIds(primaryApplication),
+      )
+      setScreeningNote(latestRecord?.note ?? '')
+      setRecordScreeningStatus(latestRecord?.status === 'cancelled' ? 'cancelled' : 'completed')
+      setRecordScreeningResult(latestRecord?.finalResult ?? 'pending')
+      setRecordScreeningResultAt(latestRecord?.resultAt ? toDateTimeLocalValue(latestRecord.resultAt) : todayDateTime)
     }
 
     setActiveAction(operation)
@@ -843,6 +927,34 @@ const ApplicationListPage: React.FC = () => {
         success(`已推送给 ${screeningAssigneeIds.length} 位面试官`)
       }
 
+      if (activeAction === 'record_outreach') {
+        if (!actionApplication) throw new Error('申请不存在')
+        if (outreachStatus === 'failed' && !outreachRemark.trim()) throw new Error('建联失败时必须填写备注')
+        await recordOutreach(actionApplication.id, {
+          outreachStatus,
+          intentResult: outreachIntentResult,
+          outreachRemark,
+        })
+        success('建联记录已更新')
+      }
+
+      if (activeAction === 'record_screening') {
+        if (!actionApplication) throw new Error('申请不存在')
+        const selectedParticipants = screeningAssignees
+          .filter(user => screeningAssigneeIds.includes(user.id))
+          .map(user => ({ assigneeId: user.id, assigneeName: user.name, department: user.department }))
+        if (recordScreeningStatus === 'completed' && !recordScreeningResultAt) throw new Error('请选择结果时间')
+
+        await recordScreening(actionApplication.id, {
+          participants: selectedParticipants,
+          status: recordScreeningStatus,
+          finalResult: recordScreeningStatus === 'completed' ? recordScreeningResult : null,
+          resultAt: recordScreeningStatus === 'completed' ? ensureDateValue(recordScreeningResultAt, true) : null,
+          note: screeningNote,
+        })
+        success('筛选记录已保存')
+      }
+
       if (activeAction === 'initiate_exam') {
         if (!examDeadline) throw new Error('请选择截止时间')
         if (examType === 'written' && !examPaper) throw new Error('请选择试卷/题库')
@@ -878,6 +990,33 @@ const ApplicationListPage: React.FC = () => {
         }
       }
 
+      if (activeAction === 'record_interview') {
+        if (!actionApplication) throw new Error('申请不存在')
+        if (!interviewRoundId) throw new Error('请选择面试记录')
+        if (interviewerIds.length === 0) throw new Error('请至少选择1位面试官')
+        if (!interviewTime) throw new Error('请选择面试时间')
+        if (Number(interviewDuration) <= 0) throw new Error('面试时长必须大于0')
+        if (!interviewFormId) throw new Error('请选择面试评价表')
+        if (recordInterviewStatus === 'completed' && !recordInterviewResultAt) throw new Error('请选择结果时间')
+
+        await recordInterview(actionApplication.id, {
+          roundId: interviewRoundId,
+          interviewerIds,
+          interviewMethod,
+          scheduledStart: ensureDateValue(interviewTime, true),
+          scheduledEnd: ensureDateValue(interviewTime, true),
+          duration: Number(interviewDuration),
+          evaluationFormId: interviewFormId,
+          meetingLink: meetingLink || undefined,
+          meetingLocation: meetingLocation || undefined,
+          status: recordInterviewStatus,
+          finalResult: recordInterviewStatus === 'completed' ? recordInterviewResult : null,
+          resultAt: recordInterviewStatus === 'completed' ? ensureDateValue(recordInterviewResultAt, true) : null,
+          note: interviewNote,
+        })
+        success('面试记录已保存')
+      }
+
       if (activeAction === 'schedule_ai_interview') {
         if (!aiInterviewType.trim()) throw new Error('请选择AI面试类型')
         if (!aiInterviewDeadline) throw new Error('请选择面试截止时间')
@@ -892,13 +1031,20 @@ const ApplicationListPage: React.FC = () => {
 
       if (activeAction === 'mark_offer_status') {
         if (!actionApplication) throw new Error('申请不存在')
-        if (!offerMarkedAt) throw new Error('请选择状态变更时间')
+        if (offerSendStatus === 'sent' && !offerSentAt) throw new Error('请选择发送时间')
+        if ((offerResponseResult === 'accepted' || offerResponseResult === 'rejected') && !offerResponseAt) {
+          throw new Error('请选择答复时间')
+        }
         await markOfferStatus(actionApplication.id, {
-          status: offerStatus,
-          markedAt: ensureDateValue(offerMarkedAt),
+          sendStatus: offerSendStatus,
+          sentAt: offerSendStatus === 'sent' ? ensureDateValue(offerSentAt, true) : null,
+          responseResult: offerSendStatus === 'sent' ? offerResponseResult : 'pending',
+          responseAt: offerSendStatus === 'sent' && (offerResponseResult === 'accepted' || offerResponseResult === 'rejected')
+            ? ensureDateValue(offerResponseAt, true)
+            : null,
           note: offerNote,
         })
-        success('Offer状态已更新')
+        success('Offer已更新')
       }
 
       if (activeAction === 'mark_onboard_status') {
@@ -1190,6 +1336,21 @@ const ApplicationListPage: React.FC = () => {
                           />
                         </th>
                       ))}
+                      {rowActionOperation && (
+                        <th
+                          style={{
+                            position: 'sticky',
+                            right: 0,
+                            background: '#fff',
+                            zIndex: 2,
+                            minWidth: 120,
+                            width: 120,
+                            boxShadow: '-4px 0 8px rgba(0, 0, 0, 0.04)',
+                          }}
+                        >
+                          操作
+                        </th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -1217,6 +1378,28 @@ const ApplicationListPage: React.FC = () => {
                             {renderField(application, field)}
                           </td>
                         ))}
+                        {rowActionOperation && (
+                          <td
+                            style={{
+                              position: 'sticky',
+                              right: 0,
+                              background: '#fff',
+                              zIndex: 1,
+                              minWidth: 120,
+                              width: 120,
+                              boxShadow: '-4px 0 8px rgba(0, 0, 0, 0.04)',
+                            }}
+                            onClick={event => event.stopPropagation()}
+                          >
+                            <button
+                              className="btn btn-default"
+                              style={{ height: 30, fontSize: 12, width: '100%' }}
+                              onClick={() => openAction(rowActionOperation, [application.id])}
+                            >
+                              {getApplicationOperationLabel(rowActionOperation)}
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -1337,22 +1520,12 @@ const ApplicationListPage: React.FC = () => {
             <>
               <div className="form-item">
                 <label className="form-label required">推送面试官</label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {screeningAssignees.map(user => (
-                    <label key={user.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <input
-                        type="checkbox"
-                        checked={screeningAssigneeIds.includes(user.id)}
-                        onChange={() => {
-                          setScreeningAssigneeIds(current => current.includes(user.id)
-                            ? current.filter(item => item !== user.id)
-                            : [...current, user.id])
-                        }}
-                      />
-                      {user.name}
-                    </label>
-                  ))}
-                </div>
+                <MultiSelectDropdown
+                  options={screeningAssignees.map(user => ({ value: user.id, label: user.name }))}
+                  selectedValues={screeningAssigneeIds}
+                  onChange={setScreeningAssigneeIds}
+                  placeholder="请选择面试官"
+                />
               </div>
               <div className="form-item">
                 <label className="form-label">备注说明</label>
@@ -1361,44 +1534,70 @@ const ApplicationListPage: React.FC = () => {
             </>
           )}
 
-          {activeAction === 'initiate_exam' && (
+          {activeAction === 'record_outreach' && (
             <>
               <div className="form-item">
-                <label className="form-label required">考评类型</label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {([
-                    ['written', '笔试'],
-                    ['ai', 'AI面试'],
-                  ] as const).map(([value, label]) => (
-                    <button
-                      key={value}
-                      className="btn btn-default"
-                      style={{
-                        borderColor: examType === value ? 'var(--primary-color)' : undefined,
-                        color: examType === value ? 'var(--primary-color)' : undefined,
-                      }}
-                      onClick={() => setExamType(value)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <label className="form-label required">建联状态</label>
+                <select className="select" style={{ width: '100%' }} value={outreachStatus} onChange={event => setOutreachStatus(event.target.value as 'pending' | 'request_sent' | 'connected' | 'failed')}>
+                  <option value="pending">待建联</option>
+                  <option value="request_sent">好友请求已发送</option>
+                  <option value="connected">已建联</option>
+                  <option value="failed">建联失败</option>
+                </select>
               </div>
-              {examType === 'written' && (
+              <div className="form-item">
+                <label className="form-label required">意向结果</label>
+                <select className="select" style={{ width: '100%' }} value={outreachIntentResult} onChange={event => setOutreachIntentResult(event.target.value as 'accepted' | 'rejected' | 'unknown')}>
+                  <option value="accepted">接受</option>
+                  <option value="rejected">拒绝</option>
+                  <option value="unknown">未获取</option>
+                </select>
+              </div>
+              <div className="form-item">
+                <label className="form-label">建联备注</label>
+                <textarea className="input" style={{ height: 90, resize: 'vertical', paddingTop: 8 }} value={outreachRemark} onChange={event => setOutreachRemark(event.target.value)} placeholder={outreachStatus === 'failed' ? '建联失败时请填写原因' : '可选填写备注'} />
+              </div>
+            </>
+          )}
+
+          {activeAction === 'record_screening' && (
+            <>
+              <div className="form-item">
+                <label className="form-label">筛选人</label>
+                <MultiSelectDropdown
+                  options={screeningAssignees.map(user => ({ value: user.id, label: user.name }))}
+                  selectedValues={screeningAssigneeIds}
+                  onChange={setScreeningAssigneeIds}
+                  placeholder="请选择筛选人"
+                />
+              </div>
+              <div className="form-item">
+                <label className="form-label required">筛选状态</label>
+                <select className="select" style={{ width: '100%' }} value={recordScreeningStatus} onChange={event => setRecordScreeningStatus(event.target.value as 'pending' | 'completed' | 'cancelled')}>
+                  <option value="pending">待反馈</option>
+                  <option value="completed">已完成</option>
+                  <option value="cancelled">已取消</option>
+                </select>
+              </div>
+              {recordScreeningStatus === 'completed' && (
                 <>
                   <div className="form-item">
-                    <label className="form-label required">试卷/题库</label>
-                    <input className="input" value={examPaper} onChange={event => setExamPaper(event.target.value)} placeholder="请输入试卷/题库名称" />
+                    <label className="form-label required">筛选结果</label>
+                    <select className="select" style={{ width: '100%' }} value={recordScreeningResult} onChange={event => setRecordScreeningResult(event.target.value as 'pass' | 'fail' | 'pending')}>
+                      <option value="pass">通过</option>
+                      <option value="fail">不通过</option>
+                      <option value="pending">待定</option>
+                    </select>
                   </div>
                   <div className="form-item">
-                    <label className="form-label required">考评时长（分钟）</label>
-                    <input className="input" type="number" min={1} value={examDuration} onChange={event => setExamDuration(event.target.value)} />
+                    <label className="form-label required">结果时间</label>
+                    <input className="input" type="datetime-local" value={recordScreeningResultAt} onChange={event => setRecordScreeningResultAt(event.target.value)} />
                   </div>
                 </>
               )}
               <div className="form-item">
-                <label className="form-label required">考评截止时间</label>
-                <input className="input" type="datetime-local" value={examDeadline} onChange={event => setExamDeadline(event.target.value)} />
+                <label className="form-label">结果说明</label>
+                <textarea className="input" style={{ height: 90, resize: 'vertical', paddingTop: 8 }} value={screeningNote} onChange={event => setScreeningNote(event.target.value)} />
               </div>
             </>
           )}
@@ -1429,22 +1628,12 @@ const ApplicationListPage: React.FC = () => {
               </div>
               <div className="form-item">
                 <label className="form-label required">面试官</label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {interviewerOptions.map(user => (
-                    <label key={user.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <input
-                        type="checkbox"
-                        checked={interviewerIds.includes(user.id)}
-                        onChange={() => {
-                          setInterviewerIds(current => current.includes(user.id)
-                            ? current.filter(item => item !== user.id)
-                            : [...current, user.id])
-                        }}
-                      />
-                      {user.name}
-                    </label>
-                  ))}
-                </div>
+                <MultiSelectDropdown
+                  options={interviewerOptions.map(user => ({ value: user.id, label: user.name }))}
+                  selectedValues={interviewerIds}
+                  onChange={setInterviewerIds}
+                  placeholder="请选择面试官"
+                />
               </div>
               <div className="form-item">
                 <label className="form-label required">面试方式</label>
@@ -1500,6 +1689,48 @@ const ApplicationListPage: React.FC = () => {
             </>
           )}
 
+          {activeAction === 'initiate_exam' && (
+            <>
+              <div className="form-item">
+                <label className="form-label required">考评类型</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {([
+                    ['written', '笔试'],
+                    ['ai', 'AI面试'],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      className="btn btn-default"
+                      style={{
+                        borderColor: examType === value ? 'var(--primary-color)' : undefined,
+                        color: examType === value ? 'var(--primary-color)' : undefined,
+                      }}
+                      onClick={() => setExamType(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {examType === 'written' && (
+                <>
+                  <div className="form-item">
+                    <label className="form-label required">试卷/题库</label>
+                    <input className="input" value={examPaper} onChange={event => setExamPaper(event.target.value)} placeholder="请输入试卷/题库名称" />
+                  </div>
+                  <div className="form-item">
+                    <label className="form-label required">考评时长（分钟）</label>
+                    <input className="input" type="number" min={1} value={examDuration} onChange={event => setExamDuration(event.target.value)} />
+                  </div>
+                </>
+              )}
+              <div className="form-item">
+                <label className="form-label required">考评截止时间</label>
+                <input className="input" type="datetime-local" value={examDeadline} onChange={event => setExamDeadline(event.target.value)} />
+              </div>
+            </>
+          )}
+
           {activeAction === 'schedule_ai_interview' && (
             <>
               <div className="form-item">
@@ -1517,20 +1748,141 @@ const ApplicationListPage: React.FC = () => {
             </>
           )}
 
-          {activeAction === 'mark_offer_status' && (
+          {activeAction === 'record_interview' && (
             <>
               <div className="form-item">
-                <label className="form-label required">Offer状态</label>
-                <select className="select" style={{ width: '100%' }} value={offerStatus} onChange={event => setOfferStatus(event.target.value as OfferStatus)}>
-                  {OFFER_STATUS_OPTIONS.map(option => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
+                <label className="form-label required">面试记录</label>
+                <select className="select" style={{ width: '100%' }} value={interviewRoundId} onChange={event => setInterviewRoundId(event.target.value)}>
+                  <option value="">请选择</option>
+                  {rounds.map(round => (
+                    <option key={round.id} value={round.id}>{round.name}</option>
                   ))}
                 </select>
               </div>
               <div className="form-item">
-                <label className="form-label required">状态变更时间</label>
-                <input className="input" type="date" value={offerMarkedAt} onChange={event => setOfferMarkedAt(event.target.value)} />
+                <label className="form-label required">面试官</label>
+                <MultiSelectDropdown
+                  options={interviewerOptions.map(user => ({ value: user.id, label: user.name }))}
+                  selectedValues={interviewerIds}
+                  onChange={setInterviewerIds}
+                  placeholder="请选择面试官"
+                />
               </div>
+              <div className="form-item">
+                <label className="form-label required">面试方式</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {(Object.entries(INTERVIEW_METHOD_LABELS) as Array<[InterviewMethod, string]>).map(([value, label]) => (
+                    <button
+                      key={value}
+                      className="btn btn-default"
+                      style={{
+                        borderColor: interviewMethod === value ? 'var(--primary-color)' : undefined,
+                        color: interviewMethod === value ? 'var(--primary-color)' : undefined,
+                      }}
+                      onClick={() => setInterviewMethod(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="form-item">
+                <label className="form-label required">面试时间</label>
+                <input className="input" type="datetime-local" value={interviewTime} onChange={event => setInterviewTime(event.target.value)} />
+              </div>
+              <div className="form-item">
+                <label className="form-label required">面试时长（分钟）</label>
+                <input className="input" type="number" min={1} value={interviewDuration} onChange={event => setInterviewDuration(event.target.value)} />
+              </div>
+              <div className="form-item">
+                <label className="form-label required">面试评价表</label>
+                <select className="select" style={{ width: '100%' }} value={interviewFormId} onChange={event => setInterviewFormId(event.target.value)}>
+                  <option value="">请选择</option>
+                  {forms.map(form => (
+                    <option key={form.id} value={form.id}>{form.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-item">
+                <label className="form-label required">面试状态</label>
+                <select className="select" style={{ width: '100%' }} value={recordInterviewStatus} onChange={event => setRecordInterviewStatus(event.target.value as 'scheduled' | 'completed' | 'cancelled')}>
+                  <option value="scheduled">已安排</option>
+                  <option value="completed">已完成</option>
+                  <option value="cancelled">已取消</option>
+                </select>
+              </div>
+              {recordInterviewStatus === 'completed' && (
+                <>
+                  <div className="form-item">
+                    <label className="form-label required">面试结果</label>
+                    <select className="select" style={{ width: '100%' }} value={recordInterviewResult} onChange={event => setRecordInterviewResult(event.target.value as 'pass' | 'fail' | 'pending' | 'no_show')}>
+                      <option value="pass">通过</option>
+                      <option value="fail">不通过</option>
+                      <option value="pending">待定</option>
+                      <option value="no_show">未到面</option>
+                    </select>
+                  </div>
+                  <div className="form-item">
+                    <label className="form-label required">结果时间</label>
+                    <input className="input" type="datetime-local" value={recordInterviewResultAt} onChange={event => setRecordInterviewResultAt(event.target.value)} />
+                  </div>
+                </>
+              )}
+              {interviewMethod === 'Video' && (
+                <div className="form-item">
+                  <label className="form-label">会议链接</label>
+                  <input className="input" value={meetingLink} onChange={event => setMeetingLink(event.target.value)} placeholder="请输入会议链接" />
+                </div>
+              )}
+              {interviewMethod === 'Onsite' && (
+                <div className="form-item">
+                  <label className="form-label">会议地点</label>
+                  <input className="input" value={meetingLocation} onChange={event => setMeetingLocation(event.target.value)} placeholder="请输入会议地点" />
+                </div>
+              )}
+              <div className="form-item">
+                <label className="form-label">结果说明</label>
+                <textarea className="input" style={{ height: 90, resize: 'vertical', paddingTop: 8 }} value={interviewNote} onChange={event => setInterviewNote(event.target.value)} />
+              </div>
+            </>
+          )}
+
+          {activeAction === 'mark_offer_status' && (
+            <>
+              <div className="form-item">
+                <label className="form-label required">Offer发送状态</label>
+                <select className="select" style={{ width: '100%' }} value={offerSendStatus} onChange={event => setOfferSendStatus(event.target.value as 'pending' | 'sent' | 'cancelled')}>
+                  {OFFER_SEND_STATUS_OPTIONS.map(option => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+              {offerSendStatus === 'sent' && (
+                <div className="form-item">
+                  <label className="form-label required">Offer发送时间</label>
+                  <input className="input" type="datetime-local" value={offerSentAt} onChange={event => setOfferSentAt(event.target.value)} />
+                </div>
+              )}
+              <div className="form-item">
+                <label className="form-label required">候选人答复结果</label>
+                <select
+                  className="select"
+                  style={{ width: '100%' }}
+                  value={offerSendStatus === 'sent' ? offerResponseResult : 'pending'}
+                  onChange={event => setOfferResponseResult(event.target.value as 'pending' | 'accepted' | 'rejected')}
+                  disabled={offerSendStatus !== 'sent'}
+                >
+                  {OFFER_RESPONSE_RESULT_OPTIONS.map(option => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+              {offerSendStatus === 'sent' && (offerResponseResult === 'accepted' || offerResponseResult === 'rejected') && (
+                <div className="form-item">
+                  <label className="form-label required">候选人答复时间</label>
+                  <input className="input" type="datetime-local" value={offerResponseAt} onChange={event => setOfferResponseAt(event.target.value)} />
+                </div>
+              )}
               <div className="form-item">
                 <label className="form-label">备注说明</label>
                 <textarea className="input" style={{ height: 90, resize: 'vertical', paddingTop: 8 }} value={offerNote} onChange={event => setOfferNote(event.target.value)} />
@@ -1606,7 +1958,7 @@ const ActionModal: React.FC<{
   <div className="modal-overlay" onClick={onClose}>
     <div className="modal" style={{ width: 640, maxWidth: '92vw' }} onClick={event => event.stopPropagation()}>
       <div className="modal-title">{title}</div>
-      <div>{children}</div>
+      <div className="modal-body">{children}</div>
       <div className="modal-footer">
         <button className="btn btn-default" onClick={onClose}>取消</button>
         <button className="btn btn-primary" onClick={onSubmit} disabled={submitting}>

@@ -13,8 +13,8 @@ export type OfferSendStatus = 'pending' | 'sent' | 'cancelled'
 export type OfferResponseResult = 'pending' | 'accepted' | 'rejected'
 export type OnboardingStatus = 'pending' | 'completed' | 'no_show' | null
 export type ProbationStatus = 'pending' | 'completed' | 'left' | null
-export type OutreachStatus = 'pending' | 'in_progress' | 'connected' | 'failed' | null
-export type IntentResult = 'accepted' | 'rejected' | null
+export type OutreachStatus = 'pending' | 'request_sent' | 'connected' | 'failed' | null
+export type IntentResult = 'accepted' | 'rejected' | 'unknown' | null
 export type LockStatus = 'unlocked' | 'locked'
 export type InteractionType = 'communication' | 'internal_note'
 
@@ -268,6 +268,7 @@ export interface Application {
   outreachStatus: OutreachStatus
   outreachInitiatedAt?: string | null
   intentResult: IntentResult
+  outreachRemark?: string | null
   onboardingStatus: OnboardingStatus
   probationStatus: ProbationStatus
   lockStatus: LockStatus

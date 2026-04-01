@@ -8,7 +8,6 @@ import {
   getTemplateStageFromTemplate,
   isActiveOfferStatus,
   nowIso,
-  offerStatusLabel,
   onboardingStatusLabel,
   probationStatusLabel,
   shouldUnlockCandidate,
@@ -70,6 +69,29 @@ const ensureCurrentStageOperation = (
   const context = getCurrentStageContext(application)
   if (!context.currentStage.operations.includes(operationId)) {
     throw new Error(errorMessage)
+  }
+  return context
+}
+
+const ensureRecordOperationByStageType = (
+  application: Application,
+  expectedStageType: StageType,
+  errorMessage: string,
+) => {
+  const context = getCurrentStageContext(application)
+  if (context.currentStage.type !== expectedStageType) {
+    throw new Error(errorMessage)
+  }
+  return context
+}
+
+const ensureRecordOutreachAvailability = (application: Application) => {
+  const context = getCurrentStageContext(application)
+  if (context.currentStage.type !== 'IntentCommunication') {
+    throw new Error('当前环节不可记录建联')
+  }
+  if (!context.currentStage.operations.includes('initiate_outreach') && !context.currentStage.operations.includes('record_outreach')) {
+    throw new Error('当前环节不可记录建联')
   }
   return context
 }
@@ -739,6 +761,36 @@ export const applicationApi = {
     saveApplications(applications)
   },
 
+  recordOutreach: async (applicationId: string, payload: {
+    outreachStatus: Exclude<Application['outreachStatus'], null>
+    intentResult: Exclude<Application['intentResult'], null>
+    outreachRemark: string
+  }): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications()
+    const target = applications.find(application => application.id === applicationId)
+    if (!target) throw new Error('申请不存在')
+    if (target.status === 'archived') throw new Error('已归档申请不能记录建联')
+    ensureRecordOutreachAvailability(target)
+    if (payload.outreachStatus === 'failed' && !payload.outreachRemark.trim()) {
+      throw new Error('建联失败时必须填写备注')
+    }
+    const timestamp = nowIso()
+
+    const nextApplications = applications.map(application => {
+      if (application.id !== applicationId) return application
+      return appendInteraction({
+        ...application,
+        outreachStatus: payload.outreachStatus,
+        outreachInitiatedAt: timestamp,
+        intentResult: payload.intentResult,
+        outreachRemark: payload.outreachRemark.trim() || null,
+        updatedAt: timestamp,
+      }, `建联记录已更新`)
+    })
+    saveApplications(nextApplications)
+  },
+
   initiateExam: async (ids: string[], examType: 'written' | 'ai', deadline: string): Promise<void> => {
     await delay()
     const currentApplications = mockStore.getApplications()
@@ -1067,38 +1119,60 @@ export const applicationApi = {
     saveApplicationsAndTasks(nextApplications, nextTasks)
   },
 
-  markOfferStatus: async (applicationId: string, payload: { status: OfferRecord['status']; markedAt: string; note: string }): Promise<void> => {
+  markOfferStatus: async (applicationId: string, payload: {
+    sendStatus: 'pending' | 'sent' | 'cancelled'
+    sentAt: string | null
+    responseResult: 'pending' | 'accepted' | 'rejected'
+    responseAt: string | null
+    note: string
+  }): Promise<void> => {
     await delay()
     let applications = mockStore.getApplications()
     const target = applications.find(application => application.id === applicationId)
     if (!target) throw new Error('申请不存在')
     ensureCurrentStageOperation(target, 'mark_offer_status', '当前环节不可标记 Offer 状态')
-    const conflict = isActiveOfferStatus(payload.status) ? getActiveOfferConflict(applications, target.candidateId, target.id) : undefined
+
+    const isActive = payload.sendStatus === 'pending' || (payload.sendStatus === 'sent' && payload.responseResult === 'pending')
+    const conflict = isActive ? getActiveOfferConflict(applications, target.candidateId, target.id) : undefined
     if (conflict) throw new Error(`该候选人已在 ${conflict.jobName} 保留有效 Offer`)
 
     applications = applications.map(application => {
       if (application.id !== applicationId) return application
       const latestRecord = getLatestMarkedRecord(application.offerRecords)
-      const shouldCreateNew = !latestRecord || (
-        (payload.status === 'pending' || payload.status === 'sent') &&
-        !isActiveOfferStatus(latestRecord.status)
-      )
+      const shouldCreateNew = !latestRecord || !isActiveOfferStatus(latestRecord.status)
+
+      const status: OfferRecord['status'] = payload.responseResult === 'accepted'
+        ? 'accepted'
+        : payload.responseResult === 'rejected'
+          ? 'rejected'
+          : payload.sendStatus === 'sent'
+            ? 'sent'
+            : payload.sendStatus === 'cancelled'
+              ? 'cancelled'
+              : 'pending'
+
       const record: OfferRecord = shouldCreateNew
         ? {
             id: `offer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             applicationId,
-            status: payload.status,
-            markedAt: payload.markedAt,
-            sentAt: payload.status === 'sent' ? payload.markedAt : null,
+            status,
+            sendStatus: payload.sendStatus,
+            sentAt: payload.sendStatus === 'sent' ? payload.sentAt : null,
+            responseResult: payload.responseResult,
+            responseAt: payload.responseResult === 'accepted' || payload.responseResult === 'rejected' ? payload.responseAt : null,
+            markedAt: payload.sentAt ?? payload.responseAt ?? nowIso(),
             note: payload.note,
             operatorId: getOperator().id,
             operatorName: getOperator().name,
           }
         : {
             ...latestRecord,
-            status: payload.status,
-            markedAt: payload.markedAt,
-            sentAt: payload.status === 'sent' ? payload.markedAt : payload.status === 'pending' ? null : latestRecord.sentAt ?? null,
+            status,
+            sendStatus: payload.sendStatus,
+            sentAt: payload.sendStatus === 'sent' ? payload.sentAt : null,
+            responseResult: payload.responseResult,
+            responseAt: payload.responseResult === 'accepted' || payload.responseResult === 'rejected' ? payload.responseAt : null,
+            markedAt: payload.sentAt ?? payload.responseAt ?? latestRecord.markedAt,
             note: payload.note,
             operatorId: getOperator().id,
             operatorName: getOperator().name,
@@ -1111,11 +1185,11 @@ export const applicationApi = {
       return appendInteraction({
         ...application,
         offerRecords,
-        updatedAt: payload.markedAt,
-      }, `Offer 状态已更新为：${offerStatusLabel(payload.status)}`)
+        updatedAt: record.markedAt,
+      }, `Offer 已更新：${payload.sendStatus === 'pending' ? '待发送' : payload.sendStatus === 'sent' ? '已发送' : '已取消'} / ${payload.responseResult === 'pending' ? '未答复' : payload.responseResult === 'accepted' ? '接受' : '拒绝'}`)
     })
 
-    if (payload.status === 'rejected') {
+    if (payload.responseResult === 'rejected') {
       applications = shouldUnlockCandidate(applications, applicationId, 'offer_rejected')
     }
 
@@ -1243,5 +1317,186 @@ export const applicationApi = {
     const tasks = mockStore.getTasks()
     tasks.push(taskData)
     mockStore.saveTasks(tasks)
+  },
+
+  recordScreening: async (
+    applicationId: string,
+    payload: {
+      participants: { assigneeId: string; assigneeName: string; department: string }[]
+      status: 'pending' | 'completed' | 'cancelled'
+      finalResult: 'pass' | 'fail' | 'pending' | null
+      resultAt: string | null
+      note: string
+    },
+  ): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications()
+    const target = applications.find(application => application.id === applicationId)
+    if (!target) throw new Error('申请不存在')
+    ensureRecordOperationByStageType(target, 'Screening', '当前环节不可记录筛选')
+    const { currentStageRecord } = getCurrentStageContext(target)
+    const operator = getOperator()
+    const timestamp = nowIso()
+
+    const existing = [...target.screeningRecords]
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+      .find(record => record.stageRecordId === currentStageRecord.id)
+
+    const nextApplications = applications.map(application => {
+      if (application.id !== applicationId) return application
+
+      const nextRecord: ScreeningRecord = existing
+        ? {
+            ...existing,
+            participants: payload.participants,
+            status: payload.status,
+            finalResult: payload.status === 'completed' ? payload.finalResult : null,
+            resultSource: payload.status === 'completed' ? 'manual' : null,
+            resultAt: payload.status === 'completed' ? payload.resultAt : null,
+            note: payload.note,
+            updatedAt: timestamp,
+          }
+        : {
+            id: `screening-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            applicationId,
+            stageRecordId: currentStageRecord.id,
+            templateStageId: currentStageRecord.templateStageId,
+            stageId: currentStageRecord.stageId,
+            stageName: currentStageRecord.stageName,
+            mode: 'hr_direct' as const,
+            participants: payload.participants,
+            feedbacks: [],
+            status: payload.status,
+            finalResult: payload.status === 'completed' ? payload.finalResult : null,
+            resultSource: payload.status === 'completed' ? 'manual' as const : null,
+            resultAt: payload.status === 'completed' ? payload.resultAt : null,
+            note: payload.note,
+            createdById: operator.id,
+            createdByName: operator.name,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          }
+
+      const screeningRecords = existing
+        ? application.screeningRecords.map(record => record.id === existing.id ? nextRecord : record)
+        : [...application.screeningRecords, nextRecord]
+
+      return appendInteraction(
+        { ...application, screeningRecords, updatedAt: timestamp },
+        `已${existing ? '更新' : '创建'}筛选记录，状态：${payload.status === 'completed' ? '已完成' : payload.status === 'cancelled' ? '已取消' : '待反馈'}。`,
+      )
+    })
+
+    mockStore.saveApplications(nextApplications)
+  },
+
+  recordInterview: async (
+    applicationId: string,
+    payload: {
+      roundId: string
+      interviewerIds: string[]
+      interviewMethod: InterviewMethod
+      scheduledStart: string
+      scheduledEnd: string
+      duration: number
+      evaluationFormId: string
+      meetingLink?: string
+      meetingLocation?: string
+      status: 'scheduled' | 'completed' | 'cancelled'
+      finalResult: 'pass' | 'fail' | 'pending' | 'no_show' | null
+      resultAt: string | null
+      note: string
+    },
+  ): Promise<void> => {
+    await delay()
+    const applications = mockStore.getApplications()
+    const target = applications.find(application => application.id === applicationId)
+    if (!target) throw new Error('申请不存在')
+    ensureRecordOperationByStageType(target, 'Interview', '当前环节不可记录面试')
+    const { currentStageRecord } = getCurrentStageContext(target)
+    const operator = getOperator()
+    const timestamp = nowIso()
+    const users = mockStore.getUsers()
+    const rounds = mockStore.getRounds()
+    const forms = mockStore.getForms()
+    const round = rounds.find(item => item.id === payload.roundId)
+    if (!round) throw new Error('面试轮次不存在')
+    const form = forms.find(item => item.id === payload.evaluationFormId)
+    if (!form) throw new Error('评价表不存在')
+
+    const existing = [...target.interviewRecords]
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+      .find(record => record.stageRecordId === currentStageRecord.id)
+
+    const interviewers = payload.interviewerIds
+      .map(id => users.find(user => user.id === id))
+      .filter(Boolean)
+      .map(user => ({ interviewerId: user!.id, interviewerName: user!.name }))
+
+    const nextApplications = applications.map(application => {
+      if (application.id !== applicationId) return application
+
+      const baseRecord: InterviewRecord = existing
+        ? {
+            ...existing,
+            roundId: round.id,
+            roundName: round.name,
+            interviewers,
+            interviewMethod: payload.interviewMethod,
+            scheduledStart: payload.scheduledStart,
+            scheduledEnd: payload.scheduledEnd,
+            duration: payload.duration,
+            evaluationFormId: form.id,
+            evaluationFormSnapshot: form,
+            meetingLink: payload.meetingLink ?? null,
+            meetingLocation: payload.meetingLocation ?? null,
+            note: payload.note,
+            status: payload.status,
+            finalResult: payload.status === 'completed' ? payload.finalResult : existing.finalResult ?? null,
+            resultSource: payload.status === 'completed' ? 'manual' as const : existing.resultSource ?? null,
+            resultAt: payload.status === 'completed' ? payload.resultAt : existing.resultAt ?? null,
+            updatedAt: timestamp,
+          }
+        : {
+            id: `interview-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            applicationId,
+            stageRecordId: currentStageRecord.id,
+            templateStageId: currentStageRecord.templateStageId,
+            stageId: currentStageRecord.stageId,
+            stageName: currentStageRecord.stageName,
+            roundId: round.id,
+            roundName: round.name,
+            interviewers,
+            interviewMethod: payload.interviewMethod,
+            scheduledStart: payload.scheduledStart,
+            scheduledEnd: payload.scheduledEnd,
+            duration: payload.duration,
+            evaluationFormId: form.id,
+            evaluationFormSnapshot: form,
+            meetingLink: payload.meetingLink ?? null,
+            meetingLocation: payload.meetingLocation ?? null,
+            note: payload.note,
+            status: payload.status,
+            finalResult: payload.status === 'completed' ? payload.finalResult : null,
+            resultSource: payload.status === 'completed' ? 'manual' as const : null,
+            resultAt: payload.status === 'completed' ? payload.resultAt : null,
+            evaluations: [],
+            createdById: operator.id,
+            createdByName: operator.name,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          }
+
+      const interviewRecords = existing
+        ? application.interviewRecords.map(record => record.id === existing.id ? baseRecord : record)
+        : [...application.interviewRecords, baseRecord]
+
+      return appendInteraction(
+        { ...application, interviewRecords, updatedAt: timestamp },
+        `已${existing ? '更新' : '创建'}面试记录，状态：${payload.status === 'completed' ? '已完成' : payload.status === 'cancelled' ? '已取消' : '已安排'}。`,
+      )
+    })
+
+    mockStore.saveApplications(nextApplications)
   },
 }

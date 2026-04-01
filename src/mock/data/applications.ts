@@ -24,6 +24,7 @@ const stageMeta = {
 
 const templateStageMeta: Partial<Record<keyof typeof stageMeta, string>> = {
   'stage-1': 'tpl-1-stage-1',
+  'stage-intent': 'tpl-1-stage-intent',
   'stage-2': 'tpl-1-stage-2',
   'stage-3': 'tpl-1-stage-3',
   'stage-4': 'tpl-1-stage-4',
@@ -366,6 +367,7 @@ interface ApplicationSeed {
   outreachStatus?: Application['outreachStatus']
   outreachInitiatedAt?: Application['outreachInitiatedAt']
   intentResult?: Application['intentResult']
+  outreachRemark?: Application['outreachRemark']
   onboardingStatus?: Application['onboardingStatus']
   probationStatus?: Application['probationStatus']
   lockStatus?: Application['lockStatus']
@@ -404,6 +406,7 @@ const createApplication = (seed: ApplicationSeed): Application => {
     outreachStatus: seed.outreachStatus ?? null,
     outreachInitiatedAt: seed.outreachInitiatedAt ?? null,
     intentResult: seed.intentResult ?? null,
+    outreachRemark: seed.outreachRemark ?? null,
     onboardingStatus: seed.onboardingStatus ?? null,
     probationStatus: seed.probationStatus ?? null,
     lockStatus: seed.lockStatus ?? 'unlocked',
@@ -780,6 +783,24 @@ export const applications: Application[] = [
     ],
     onboardingStatus: 'completed',
     probationStatus: 'pending',
+  }),
+  createApplication({
+    id: 'app-intent-1',
+    candidateId: 'cand-6',
+    jobId: 'pos-1',
+    jobName: 'JAVA工程师',
+    department: '技术部',
+    currentStageId: 'stage-intent',
+    createdAt: '2026-03-16T09:00:00.000Z',
+    updatedAt: '2026-03-18T11:00:00.000Z',
+    stageHistory: [
+      { stageId: 'stage-1', startTime: '2026-03-16T09:00:00.000Z', endTime: '2026-03-17T09:00:00.000Z' },
+      { stageId: 'stage-intent', startTime: '2026-03-17T09:00:00.000Z', endTime: null },
+    ],
+    outreachStatus: 'request_sent',
+    outreachInitiatedAt: '2026-03-17T09:30:00.000Z',
+    intentResult: 'unknown',
+    outreachRemark: '',
   }),
   createApplication({
     id: 'app-7',

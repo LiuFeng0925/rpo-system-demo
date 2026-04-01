@@ -240,6 +240,7 @@ const normalizeApplication = (application: Application, templates: ProcessTempla
     outreachStatus: application.outreachStatus ?? (shouldHydrateIntentDefaults ? 'connected' : null),
     outreachInitiatedAt: application.outreachInitiatedAt ?? (shouldHydrateIntentDefaults ? currentStageRecord?.startTime ?? application.updatedAt : null),
     intentResult: application.intentResult ?? (shouldHydrateIntentDefaults ? 'accepted' : null),
+    outreachRemark: application.outreachRemark ?? null,
     stageRecords: normalizedStageRecords,
     examRecords: examRecords.map(record => ({
       ...record,
@@ -303,7 +304,25 @@ const mergeTemplatesWithDefaults = (templates: ProcessTemplate[]): ProcessTempla
 
   const mergedTemplates = defaultTemplates.map(defaultTemplate => {
     const normalizedDefaultTemplate = normalizeTemplate(defaultTemplate)
-    return templateMap.get(normalizedDefaultTemplate.id) ?? normalizedDefaultTemplate
+    const existingTemplate = templateMap.get(normalizedDefaultTemplate.id)
+
+    if (!existingTemplate) return normalizedDefaultTemplate
+
+    if (normalizedDefaultTemplate.isSystem && existingTemplate.isSystem) {
+      return {
+        ...existingTemplate,
+        description: normalizedDefaultTemplate.description,
+        stages: normalizedDefaultTemplate.stages,
+        linkedJobCount: existingTemplate.linkedJobCount,
+        enabled: existingTemplate.enabled,
+        isSystem: true,
+        createdBy: normalizedDefaultTemplate.createdBy,
+        createdAt: normalizedDefaultTemplate.createdAt,
+        updatedAt: normalizedDefaultTemplate.updatedAt,
+      }
+    }
+
+    return existingTemplate
   })
 
   normalizedTemplates.forEach(template => {

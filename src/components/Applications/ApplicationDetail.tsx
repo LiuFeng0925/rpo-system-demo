@@ -5,8 +5,9 @@ import {
   canViewApplication,
   formatDateTime,
   formatDateTimeRange,
+  offerResponseResultLabel,
+  offerSendStatusLabel,
   onboardingStatusLabel,
-  offerStatusLabel,
   probationStatusLabel,
   screeningResultLabel,
 } from '../../mock/domain'
@@ -144,8 +145,22 @@ const getBusinessStatusMeta = (status: string) => {
   return 'tag-default'
 }
 
-const buildScreeningTimeline = (record: ScreeningRecord, tasks: Task[]): TimelineItem[] => (
-  record.feedbacks.length === 0
+const buildScreeningTimeline = (record: ScreeningRecord, tasks: Task[]): TimelineItem[] => {
+  if (record.finalResult || record.status || record.resultAt) {
+    return [{
+      id: record.id,
+      createdAt: record.createdAt,
+      initiator: record.createdByName,
+      taskType: '简历筛选',
+      feedbackBy: record.createdByName,
+      feedbackAt: formatDateTime(record.resultAt ?? record.updatedAt),
+      result: screeningResultLabel(record.finalResult ?? null),
+      currentStatus: record.status === 'completed' ? '已完成' : record.status === 'cancelled' ? '已取消' : '待反馈',
+      currentStatusClassName: record.status === 'completed' ? 'tag-success' : record.status === 'cancelled' ? 'tag-default' : 'tag-warning',
+    }]
+  }
+
+  return record.feedbacks.length === 0
     ? [{
         id: record.id,
         createdAt: record.createdAt,
@@ -169,7 +184,7 @@ const buildScreeningTimeline = (record: ScreeningRecord, tasks: Task[]): Timelin
           currentStatusClassName: taskStatus?.className,
         }
       })
-)
+}
 
 const buildExamTimeline = (record: ExamRecord): TimelineItem => ({
   id: record.id,
@@ -200,8 +215,44 @@ const buildExamTimeline = (record: ExamRecord): TimelineItem => ({
   ],
 })
 
-const buildInterviewTimeline = (record: InterviewRecord, tasks: Task[]): TimelineItem[] => (
-  record.evaluations.length === 0
+const buildInterviewTimeline = (record: InterviewRecord, tasks: Task[]): TimelineItem[] => {
+  if (record.finalResult || record.resultAt) {
+    const resultLabel = record.finalResult === 'pass'
+      ? '通过'
+      : record.finalResult === 'fail'
+        ? '不通过'
+        : record.finalResult === 'pending'
+          ? '待定'
+          : record.finalResult === 'no_show'
+            ? '未到面'
+            : '-'
+
+    return [{
+      id: record.id,
+      createdAt: record.createdAt,
+      initiator: record.createdByName,
+      taskType: '面试',
+      feedbackBy: record.createdByName,
+      feedbackAt: formatDateTime(record.resultAt ?? record.updatedAt),
+      result: resultLabel,
+      currentStatus: record.status === 'completed' ? '已完成' : record.status === 'cancelled' ? '已取消' : '已安排',
+      currentStatusClassName: record.status === 'completed' ? 'tag-success' : record.status === 'cancelled' ? 'tag-default' : 'tag-primary',
+      canViewDetail: true,
+      detailTitle: `${record.roundName}详情`,
+      detailFields: [
+        { label: '面试轮次', value: record.roundName },
+        { label: '面试时间', value: formatDateTimeRange(record.scheduledStart, record.scheduledEnd) },
+        { label: '面试方式', value: record.interviewMethod === 'Video' ? '视频' : record.interviewMethod === 'Phone' ? '电话' : '现场' },
+        { label: '面试官', value: record.interviewers.map(item => item.interviewerName).join('、') || '-' },
+        { label: '面试状态', value: record.status === 'completed' ? '已完成' : record.status === 'cancelled' ? '已取消' : '已安排' },
+        { label: '面试结果', value: resultLabel },
+        { label: '会议链接/地点', value: record.meetingLink || record.meetingLocation || '-' },
+        { label: '结果说明', value: record.note || '-' },
+      ],
+    }]
+  }
+
+  return record.evaluations.length === 0
     ? [{
         id: record.id,
         createdAt: record.createdAt,
@@ -258,7 +309,7 @@ const buildInterviewTimeline = (record: InterviewRecord, tasks: Task[]): Timelin
           ],
         }
       })
-)
+}
 
 const buildOfferTimeline = (record: OfferRecord): TimelineItem => ({
   id: record.id,
@@ -267,8 +318,17 @@ const buildOfferTimeline = (record: OfferRecord): TimelineItem => ({
   taskType: 'Offer',
   feedbackBy: record.operatorName,
   feedbackAt: formatDateTime(record.markedAt),
-  currentStatus: offerStatusLabel(record.status),
-  currentStatusClassName: getBusinessStatusMeta(offerStatusLabel(record.status)),
+  currentStatus: `${offerSendStatusLabel(record.sendStatus ?? null)} / ${offerResponseResultLabel(record.responseResult ?? null)}`,
+  currentStatusClassName: getBusinessStatusMeta(offerResponseResultLabel(record.responseResult ?? null)),
+  canViewDetail: true,
+  detailTitle: 'Offer详情',
+  detailFields: [
+    { label: 'Offer发送状态', value: offerSendStatusLabel(record.sendStatus ?? null) },
+    { label: 'Offer发送时间', value: formatDateTime(record.sentAt) },
+    { label: '候选人答复结果', value: offerResponseResultLabel(record.responseResult ?? null) },
+    { label: '候选人答复时间', value: formatDateTime(record.responseAt) },
+    { label: '备注说明', value: record.note || '-' },
+  ],
 })
 
 const buildOnboardingTimeline = (record: OnboardingRecord): TimelineItem => ({
@@ -394,10 +454,39 @@ const ApplicationDetail: React.FC<Props> = ({
 
   const recordProgressItems = useMemo(() => {
     const items: RecordProgressItem[] = []
+    const latestScreeningRecord = [...application.screeningRecords].sort((left, right) => left.updatedAt.localeCompare(right.updatedAt)).at(-1) ?? null
+    const latestInterviewRecord = [...application.interviewRecords].sort((left, right) => left.updatedAt.localeCompare(right.updatedAt)).at(-1) ?? null
     const latestOfferRecord = normalizeOfferTimelineRecords(application.offerRecords).at(-1) ?? null
     const latestOnboardingRecord = getLatestMarkedRecord(application.onboardingRecords)
     const latestProbationRecord = getLatestMarkedRecord(application.probationRecords)
 
+    if (latestScreeningRecord && latestScreeningRecord.status !== 'completed' && latestScreeningRecord.status !== 'cancelled') {
+      items.push({
+        id: latestScreeningRecord.id,
+        tagLabel: '筛选',
+        tagClassName: 'tag-info',
+        title: '筛选记录',
+        ownerName: latestScreeningRecord.createdByName,
+        status: latestScreeningRecord.status === 'partial' ? '进行中' : '待反馈',
+        statusClassName: latestScreeningRecord.status === 'partial' ? 'tag-primary' : 'tag-warning',
+        hint: '当前还没有完成，可继续记录筛选结果。',
+        markedAt: latestScreeningRecord.resultAt ?? latestScreeningRecord.updatedAt,
+      })
+    }
+
+    if (latestInterviewRecord && latestInterviewRecord.status !== 'completed' && latestInterviewRecord.status !== 'cancelled') {
+      items.push({
+        id: latestInterviewRecord.id,
+        tagLabel: '面试',
+        tagClassName: 'tag-primary',
+        title: latestInterviewRecord.roundName || '面试记录',
+        ownerName: latestInterviewRecord.createdByName,
+        status: latestInterviewRecord.status === 'scheduled' ? '已安排' : latestInterviewRecord.status,
+        statusClassName: latestInterviewRecord.status === 'scheduled' ? 'tag-primary' : 'tag-default',
+        hint: '当前还没有完成，可继续记录面试结果。',
+        markedAt: latestInterviewRecord.resultAt ?? latestInterviewRecord.updatedAt,
+      })
+    }
     if (latestOfferRecord?.status === 'pending') {
       items.push({
         id: latestOfferRecord.id,
@@ -405,7 +494,7 @@ const ApplicationDetail: React.FC<Props> = ({
         tagClassName: 'tag-primary',
         title: 'Offer 记录',
         ownerName: latestOfferRecord.operatorName,
-        status: offerStatusLabel(latestOfferRecord.status),
+        status: `${offerSendStatusLabel(latestOfferRecord.sendStatus ?? null)} / ${offerResponseResultLabel(latestOfferRecord.responseResult ?? null)}`,
         statusClassName: 'tag-warning',
         hint: '当前还没有完成，请继续在申请侧标记 Offer 状态。',
         markedAt: latestOfferRecord.markedAt,
@@ -441,7 +530,13 @@ const ApplicationDetail: React.FC<Props> = ({
     }
 
     return items.sort((left, right) => right.markedAt.localeCompare(left.markedAt))
-  }, [application.offerRecords, application.onboardingRecords, application.probationRecords])
+  }, [
+    application.screeningRecords,
+    application.interviewRecords,
+    application.offerRecords,
+    application.onboardingRecords,
+    application.probationRecords,
+  ])
 
   const timelineItems = useMemo(() => {
     const items: TimelineItem[] = []

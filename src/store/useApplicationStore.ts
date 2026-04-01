@@ -33,6 +33,11 @@ interface ApplicationStore {
   moveToStage: (ids: string[], targetStageId: string) => Promise<void>
   archiveApps: (ids: string[], reason?: Application['archiveReason']) => Promise<void>
   initiateOutreach: (ids: string[]) => Promise<void>
+  recordOutreach: (applicationId: string, payload: {
+    outreachStatus: 'pending' | 'request_sent' | 'connected' | 'failed'
+    intentResult: 'accepted' | 'rejected' | 'unknown'
+    outreachRemark: string
+  }) => Promise<void>
   initiateScreening: (ids: string[], assigneeIds: string[], note: string) => Promise<void>
   initiateExam: (ids: string[], examType: 'written' | 'ai', deadline: string) => Promise<void>
   scheduleAiInterview: (ids: string[], payload: { interviewType: string; deadline: string; questionBank: string }) => Promise<void>
@@ -58,9 +63,37 @@ interface ApplicationStore {
     meetingLocation?: string
     note?: string
   }) => Promise<void>
-  markOfferStatus: (applicationId: string, payload: { status: 'pending' | 'sent' | 'accepted' | 'rejected' | 'cancelled'; markedAt: string; note: string }) => Promise<void>
+  markOfferStatus: (applicationId: string, payload: {
+    sendStatus: 'pending' | 'sent' | 'cancelled'
+    sentAt: string | null
+    responseResult: 'pending' | 'accepted' | 'rejected'
+    responseAt: string | null
+    note: string
+  }) => Promise<void>
   markOnboardStatus: (applicationId: string, payload: { status: 'pending' | 'completed' | 'no_show'; markedAt: string; note: string }) => Promise<void>
   markProbationStatus: (applicationId: string, payload: { status: 'pending' | 'completed' | 'left'; markedAt: string; note: string }) => Promise<void>
+  recordScreening: (applicationId: string, payload: {
+    participants: { assigneeId: string; assigneeName: string; department: string }[]
+    status: 'pending' | 'completed' | 'cancelled'
+    finalResult: 'pass' | 'fail' | 'pending' | null
+    resultAt: string | null
+    note: string
+  }) => Promise<void>
+  recordInterview: (applicationId: string, payload: {
+    roundId: string
+    interviewerIds: string[]
+    interviewMethod: InterviewMethod
+    scheduledStart: string
+    scheduledEnd: string
+    duration: number
+    evaluationFormId: string
+    meetingLink?: string
+    meetingLocation?: string
+    status: 'scheduled' | 'completed' | 'cancelled'
+    finalResult: 'pass' | 'fail' | 'pending' | 'no_show' | null
+    resultAt: string | null
+    note: string
+  }) => Promise<void>
 }
 
 export const useApplicationStore = create<ApplicationStore>((set) => ({
@@ -130,6 +163,12 @@ export const useApplicationStore = create<ApplicationStore>((set) => ({
     await state.fetch(state.selectedJobId ? { jobId: state.selectedJobId } : undefined)
   },
 
+  recordOutreach: async (applicationId, payload) => {
+    await applicationApi.recordOutreach(applicationId, payload)
+    const state = useApplicationStore.getState()
+    await state.fetch(state.selectedJobId ? { jobId: state.selectedJobId } : undefined)
+  },
+
   initiateScreening: async (ids, assigneeIds, note) => {
     await applicationApi.initiateScreening(ids, assigneeIds, note)
     const state = useApplicationStore.getState()
@@ -174,6 +213,18 @@ export const useApplicationStore = create<ApplicationStore>((set) => ({
 
   markProbationStatus: async (applicationId, payload) => {
     await applicationApi.markProbationStatus(applicationId, payload)
+    const state = useApplicationStore.getState()
+    await state.fetch(state.selectedJobId ? { jobId: state.selectedJobId } : undefined)
+  },
+
+  recordScreening: async (applicationId, payload) => {
+    await applicationApi.recordScreening(applicationId, payload)
+    const state = useApplicationStore.getState()
+    await state.fetch(state.selectedJobId ? { jobId: state.selectedJobId } : undefined)
+  },
+
+  recordInterview: async (applicationId, payload) => {
+    await applicationApi.recordInterview(applicationId, payload)
     const state = useApplicationStore.getState()
     await state.fetch(state.selectedJobId ? { jobId: state.selectedJobId } : undefined)
   },

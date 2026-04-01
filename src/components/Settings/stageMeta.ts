@@ -53,6 +53,7 @@ export const OPERATION_LABELS: Record<string, string> = {
   archive: '归档',
   view_detail: '查看详情',
   initiate_outreach: '发起建联',
+  record_outreach: '记录建联',
   initiate_screening: '发起筛选',
   initiate_exam: '发起考评',
   schedule_interview: '安排面试',
@@ -122,6 +123,18 @@ export const TYPE_DEFAULTS: Record<StageType, { displayFields: string[]; operati
     displayFields: [],
     operations: [],
   },
+}
+
+export const TYPE_ALLOWED_OPERATIONS: Record<StageType, string[]> = {
+  Lead: TYPE_DEFAULTS.Lead.operations,
+  IntentCommunication: [...TYPE_DEFAULTS.IntentCommunication.operations],
+  Screening: TYPE_DEFAULTS.Screening.operations,
+  Exam: TYPE_DEFAULTS.Exam.operations,
+  Interview: TYPE_DEFAULTS.Interview.operations,
+  Offer: TYPE_DEFAULTS.Offer.operations,
+  Onboarding: TYPE_DEFAULTS.Onboarding.operations,
+  Probation: TYPE_DEFAULTS.Probation.operations,
+  Custom: [],
 }
 
 export const ALL_DISPLAY_FIELDS = Object.keys(DISPLAY_FIELD_LABELS)

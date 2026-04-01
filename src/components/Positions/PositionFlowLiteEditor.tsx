@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import MultiSelectDropdown from '../MultiSelectDropdown'
 import { mockStore } from '../../mock/store'
 import { createStageInTemplate, getTemplateStageOccurrenceLabel } from '../../mock/templateStage'
 import type { PositionStageDefaultAssignee } from '../../typings/position'
@@ -285,23 +286,12 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
                             <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
                               {stage.stageType === 'Screening' ? '默认筛选人' : '默认面试官'}
                             </div>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                              {selectableUsers.map(user => (
-                                <label key={user.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={config.assigneeIds.includes(user.id)}
-                                    onChange={() => {
-                                      const nextAssigneeIds = config.assigneeIds.includes(user.id)
-                                        ? config.assigneeIds.filter(item => item !== user.id)
-                                        : [...config.assigneeIds, user.id]
-                                      updateStageAssignees(stage, nextAssigneeIds)
-                                    }}
-                                  />
-                                  {user.name}
-                                </label>
-                              ))}
-                            </div>
+                            <MultiSelectDropdown
+                              options={selectableUsers.map(user => ({ value: user.id, label: user.name }))}
+                              selectedValues={config.assigneeIds}
+                              onChange={nextAssigneeIds => updateStageAssignees(stage, nextAssigneeIds)}
+                              placeholder={stage.stageType === 'Screening' ? '请选择默认筛选人' : '请选择默认面试官'}
+                            />
 
                             {invalidAssigneeIds.length > 0 && (
                               <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-error)' }}>

@@ -3,10 +3,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ToastList } from '../../components/Toast'
 import {
   ALL_DISPLAY_FIELDS,
-  ALL_OPERATIONS,
   DISPLAY_FIELD_LABELS,
   OPERATION_LABELS,
   STAGE_TYPE_LABELS,
+  TYPE_ALLOWED_OPERATIONS,
   TYPE_DEFAULTS,
 } from '../../components/Settings/stageMeta'
 import { useToast } from '../../hooks/useToast'
@@ -691,7 +691,7 @@ const ProcessTemplateEditPage: React.FC = () => {
                 <label className="form-label required">配置操作项</label>
                 {stageForm.type === 'Custom' && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 8 }}>请先选择环节类型</div>}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, opacity: stageForm.type === 'Custom' ? 0.4 : 1 }}>
-                  {ALL_OPERATIONS.map(operation => (
+                  {TYPE_ALLOWED_OPERATIONS[stageForm.type].map(operation => (
                     <label key={operation} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
                       <input
                         type="checkbox"

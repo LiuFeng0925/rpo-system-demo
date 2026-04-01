@@ -27,10 +27,20 @@ export const APPLICATION_OPERATION_META: Record<string, ApplicationOperationMeta
     bulk: true,
     successMessage: '已同步建联结果',
   },
+  record_outreach: {
+    label: '记录建联',
+    bulk: false,
+    successMessage: '建联记录已更新',
+  },
   initiate_screening: {
     label: '发起筛选',
     bulk: true,
     successMessage: '已推送给面试官',
+  },
+  record_screening: {
+    label: '记录筛选',
+    bulk: false,
+    successMessage: '筛选记录已保存',
   },
   initiate_exam: {
     label: '发起考评',
@@ -42,15 +52,20 @@ export const APPLICATION_OPERATION_META: Record<string, ApplicationOperationMeta
     bulk: false,
     successMessage: '面试已安排',
   },
+  record_interview: {
+    label: '记录面试',
+    bulk: false,
+    successMessage: '面试记录已保存',
+  },
   schedule_ai_interview: {
     label: '安排AI面试',
     bulk: true,
     successMessage: '已发起AI面试',
   },
   mark_offer_status: {
-    label: '标记Offer状态',
+    label: '更新Offer',
     bulk: false,
-    successMessage: 'Offer状态已更新',
+    successMessage: 'Offer已更新',
   },
   mark_onboard_status: {
     label: '标记入职状态',
