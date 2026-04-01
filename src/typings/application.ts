@@ -5,11 +5,16 @@ import type { StageType } from './stage'
 export type ApplicationStatus = 'active' | 'archived'
 export type ArchiveReason = '淘汰' | '候选人拒绝 Offer' | '候选人放弃入职' | '其他'
 export type ScreeningResult = 'pass' | 'fail' | 'pending'
+// Legacy OfferStatus（旧口径，历史代码仍在使用）
 export type OfferStatus = 'pending' | 'sent' | 'accepted' | 'rejected' | 'cancelled'
+
+// 新口径：Offer 发送/答复拆分字段（见数据流转规则 & 申请操作库 SPEC）
+export type OfferSendStatus = 'pending' | 'sent' | 'cancelled'
+export type OfferResponseResult = 'pending' | 'accepted' | 'rejected'
 export type OnboardingStatus = 'pending' | 'completed' | 'no_show' | null
 export type ProbationStatus = 'pending' | 'completed' | 'left' | null
-export type OutreachStatus = 'pending' | 'in_progress' | 'connected' | 'failed' | null
-export type IntentResult = 'accepted' | 'rejected' | null
+export type OutreachStatus = 'pending' | 'request_sent' | 'connected' | 'failed' | null
+export type IntentResult = 'accepted' | 'rejected' | 'unknown' | null
 export type LockStatus = 'unlocked' | 'locked'
 export type InteractionType = 'communication' | 'internal_note'
 
@@ -113,6 +118,11 @@ export interface ExamRecord {
   updatedAt: string
 }
 
+export type ScreeningRecordStatus = 'pending' | 'partial' | 'completed' | 'cancelled'
+export type InterviewRecordStatus = 'scheduled' | 'completed' | 'cancelled'
+export type InterviewFinalResult = 'pass' | 'fail' | 'pending' | 'no_show' | null
+export type RecordResultSource = 'task_auto' | 'manual' | null
+
 export interface ScreeningParticipant {
   assigneeId: string
   assigneeName: string
@@ -135,6 +145,11 @@ export interface ScreeningRecord {
   templateStageId: string
   stageId: string
   stageName: string
+  mode?: 'task' | 'hr_direct'
+  status?: ScreeningRecordStatus
+  finalResult?: ScreeningResult | null
+  resultSource?: RecordResultSource
+  resultAt?: string | null
   note: string
   participants: ScreeningParticipant[]
   feedbacks: ScreeningFeedback[]
@@ -178,7 +193,10 @@ export interface InterviewRecord {
   meetingLink?: string | null
   meetingLocation?: string | null
   note?: string
-  status: 'scheduled' | 'completed' | 'cancelled'
+  status: InterviewRecordStatus
+  finalResult?: InterviewFinalResult
+  resultSource?: RecordResultSource
+  resultAt?: string | null
   evaluations: InterviewEvaluation[]
   createdById: string
   createdByName: string
@@ -190,8 +208,11 @@ export interface OfferRecord {
   id: string
   applicationId: string
   status: OfferStatus
-  markedAt: string
+  sendStatus?: OfferSendStatus
   sentAt?: string | null
+  responseResult?: OfferResponseResult
+  responseAt?: string | null
+  markedAt: string
   note: string
   operatorId: string
   operatorName: string
@@ -247,6 +268,7 @@ export interface Application {
   outreachStatus: OutreachStatus
   outreachInitiatedAt?: string | null
   intentResult: IntentResult
+  outreachRemark?: string | null
   onboardingStatus: OnboardingStatus
   probationStatus: ProbationStatus
   lockStatus: LockStatus

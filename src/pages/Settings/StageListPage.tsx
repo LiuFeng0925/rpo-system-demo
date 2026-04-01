@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ToastList } from '../../components/Toast'
 import {
   ALL_DISPLAY_FIELDS,
-  ALL_OPERATIONS,
   DISPLAY_FIELD_LABELS,
   OPERATION_LABELS,
   STAGE_TYPE_LABELS,
+  TYPE_ALLOWED_OPERATIONS,
   TYPE_DEFAULTS,
 } from '../../components/Settings/stageMeta'
 import { useToast } from '../../hooks/useToast'
@@ -220,7 +220,8 @@ const StageListPage: React.FC = () => {
   }
 
   const filteredDisplayFields = ALL_DISPLAY_FIELDS.filter(field => DISPLAY_FIELD_LABELS[field].includes(fieldSearch))
-  const filteredOperations = ALL_OPERATIONS.filter(operation => OPERATION_LABELS[operation].includes(operationSearch))
+  const allowedOperations = TYPE_ALLOWED_OPERATIONS[form.type]
+  const filteredOperations = allowedOperations.filter(operation => OPERATION_LABELS[operation].includes(operationSearch))
   const typeDisabled = form.type === 'Custom'
 
   return (
@@ -385,8 +386,8 @@ const StageListPage: React.FC = () => {
                 {!typeDisabled && (
                   <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                     <input className="input" value={operationSearch} onChange={event => setOperationSearch(event.target.value)} placeholder="搜索操作项" />
-                    <button className="btn btn-default" onClick={() => setForm(current => ({ ...current, operations: [...ALL_OPERATIONS] }))}>全选</button>
-                    <button className="btn btn-default" onClick={() => setForm(current => ({ ...current, operations: ALL_OPERATIONS.filter(operation => !current.operations.includes(operation)) }))}>反选</button>
+                    <button className="btn btn-default" onClick={() => setForm(current => ({ ...current, operations: [...allowedOperations] }))}>全选</button>
+                    <button className="btn btn-default" onClick={() => setForm(current => ({ ...current, operations: allowedOperations.filter(operation => !current.operations.includes(operation)) }))}>反选</button>
                   </div>
                 )}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, opacity: typeDisabled ? 0.4 : 1 }}>

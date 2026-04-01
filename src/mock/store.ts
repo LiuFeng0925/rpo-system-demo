@@ -16,7 +16,7 @@ import type { Stage } from '../typings/stage'
 import type { ProcessTemplate } from '../typings/template'
 import type { InterviewRound } from '../typings/interviewRound'
 import type { EvaluationForm } from '../typings/evaluationForm'
-import type { Application } from '../typings/application'
+import type { Application, OfferRecord } from '../typings/application'
 import type { Task } from '../typings/task'
 import type { User } from '../typings/user'
 import type { Position } from '../typings/position'
@@ -138,6 +138,60 @@ const normalizePosition = (position: Position): Position => ({
   status: position.status ?? 'open',
 })
 
+const normalizeLegacyOfferRecord = (record: OfferRecord): OfferRecord => {
+  if (record.sendStatus && record.responseResult) {
+    return {
+      ...record,
+      responseAt: record.responseResult === 'accepted' || record.responseResult === 'rejected'
+        ? (record.responseAt ?? record.markedAt)
+        : null,
+    }
+  }
+
+  if (record.status === 'accepted') {
+    return {
+      ...record,
+      sendStatus: 'sent',
+      responseResult: 'accepted',
+      responseAt: record.responseAt ?? record.markedAt,
+    }
+  }
+
+  if (record.status === 'rejected') {
+    return {
+      ...record,
+      sendStatus: 'sent',
+      responseResult: 'rejected',
+      responseAt: record.responseAt ?? record.markedAt,
+    }
+  }
+
+  if (record.status === 'sent') {
+    return {
+      ...record,
+      sendStatus: 'sent',
+      responseResult: 'pending',
+      responseAt: null,
+    }
+  }
+
+  if (record.status === 'cancelled') {
+    return {
+      ...record,
+      sendStatus: 'cancelled',
+      responseResult: 'pending',
+      responseAt: null,
+    }
+  }
+
+  return {
+    ...record,
+    sendStatus: 'pending',
+    responseResult: 'pending',
+    responseAt: null,
+  }
+}
+
 const normalizeApplication = (application: Application, templates: ProcessTemplate[]): Application => {
   const stageRecords = Array.isArray(application.stageRecords) ? application.stageRecords : []
   const examRecords = Array.isArray(application.examRecords) ? application.examRecords : []
@@ -186,6 +240,7 @@ const normalizeApplication = (application: Application, templates: ProcessTempla
     outreachStatus: application.outreachStatus ?? (shouldHydrateIntentDefaults ? 'connected' : null),
     outreachInitiatedAt: application.outreachInitiatedAt ?? (shouldHydrateIntentDefaults ? currentStageRecord?.startTime ?? application.updatedAt : null),
     intentResult: application.intentResult ?? (shouldHydrateIntentDefaults ? 'accepted' : null),
+    outreachRemark: application.outreachRemark ?? null,
     stageRecords: normalizedStageRecords,
     examRecords: examRecords.map(record => ({
       ...record,
@@ -202,7 +257,7 @@ const normalizeApplication = (application: Application, templates: ProcessTempla
       ...record,
       templateStageId: record.templateStageId || stageRecordMap.get(record.stageRecordId)?.templateStageId || currentTemplateStageId,
     })),
-    offerRecords,
+    offerRecords: offerRecords.map(record => normalizeLegacyOfferRecord(record)),
     onboardingRecords,
     probationRecords,
     interactions: interactions.map(interaction => ({
@@ -249,7 +304,25 @@ const mergeTemplatesWithDefaults = (templates: ProcessTemplate[]): ProcessTempla
 
   const mergedTemplates = defaultTemplates.map(defaultTemplate => {
     const normalizedDefaultTemplate = normalizeTemplate(defaultTemplate)
-    return templateMap.get(normalizedDefaultTemplate.id) ?? normalizedDefaultTemplate
+    const existingTemplate = templateMap.get(normalizedDefaultTemplate.id)
+
+    if (!existingTemplate) return normalizedDefaultTemplate
+
+    if (normalizedDefaultTemplate.isSystem && existingTemplate.isSystem) {
+      return {
+        ...existingTemplate,
+        description: normalizedDefaultTemplate.description,
+        stages: normalizedDefaultTemplate.stages,
+        linkedJobCount: existingTemplate.linkedJobCount,
+        enabled: existingTemplate.enabled,
+        isSystem: true,
+        createdBy: normalizedDefaultTemplate.createdBy,
+        createdAt: normalizedDefaultTemplate.createdAt,
+        updatedAt: normalizedDefaultTemplate.updatedAt,
+      }
+    }
+
+    return existingTemplate
   })
 
   normalizedTemplates.forEach(template => {
@@ -286,6 +359,8 @@ const normalizeTask = (task: Task, applications: Application[]): Task => {
     templateStageId: task.templateStageId || stageRecord?.templateStageId || application?.currentTemplateStageId || `legacy-template-stage-task-${task.id}`,
   }
 }
+
+export { normalizeLegacyOfferRecord }
 
 export const mockStore = {
   // Stages

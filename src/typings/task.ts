@@ -2,7 +2,7 @@ import type { EvaluationForm } from './evaluationForm'
 
 export type TaskType = 'screening' | 'interview'
 export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled'
-export type TaskResult = 'pass' | 'fail' | 'pending' | null
+export type TaskResult = 'pass' | 'fail' | 'pending' | 'satisfied' | 'unsatisfied' | null
 
 export interface TaskTransferRecord {
   transferredAt: string

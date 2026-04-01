@@ -117,50 +117,52 @@ const CreateApplicationModal: React.FC<Props> = ({
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-      <div style={{ width: 520, background: '#fff', borderRadius: 'var(--radius-lg)', padding: 24, boxShadow: '0 8px 32px rgba(0,0,0,0.12)' }}>
-        <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>添加候选人</div>
-        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 24 }}>将为“{jobName}”创建一条申请记录</div>
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" style={{ width: 520 }} onClick={event => event.stopPropagation()}>
+        <div className="modal-title">添加候选人</div>
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 24, flexShrink: 0 }}>将为“{jobName}”创建一条申请记录</div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px 20px' }}>
-          <FormField label="姓名" required error={errors.candidateName}>
-            <input value={form.candidateName} onChange={event => setForm(current => ({ ...current, candidateName: event.target.value }))} maxLength={20} style={inputStyle} />
-          </FormField>
-          <FormField label="性别" required>
-            <select value={form.gender} onChange={event => setForm(current => ({ ...current, gender: event.target.value as '男' | '女' }))} style={inputStyle}>
-              <option value="男">男</option>
-              <option value="女">女</option>
-            </select>
-          </FormField>
-          <FormField label="手机号" required error={errors.phone}>
-            <input value={form.phone} onChange={event => setForm(current => ({ ...current, phone: event.target.value }))} maxLength={11} style={inputStyle} />
-          </FormField>
-          <FormField label="年龄">
-            <input type="number" min={18} max={65} value={form.age} onChange={event => setForm(current => ({ ...current, age: event.target.value }))} style={inputStyle} />
-          </FormField>
-          <FormField label="邮箱" error={errors.email}>
-            <input value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} style={inputStyle} />
-          </FormField>
-          <FormField label="学历">
-            <select value={form.education} onChange={event => setForm(current => ({ ...current, education: event.target.value }))} style={inputStyle}>
-              <option value="">请选择</option>
-              {educationOptions.map(option => <option key={option} value={option}>{option}</option>)}
-            </select>
-          </FormField>
-          <FormField label="学校">
-            <input value={form.school} onChange={event => setForm(current => ({ ...current, school: event.target.value }))} style={inputStyle} />
-          </FormField>
-          <FormField label="专业">
-            <input value={form.major} onChange={event => setForm(current => ({ ...current, major: event.target.value }))} style={inputStyle} />
-          </FormField>
+        <div className="modal-body">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px 20px' }}>
+            <FormField label="姓名" required error={errors.candidateName}>
+              <input value={form.candidateName} onChange={event => setForm(current => ({ ...current, candidateName: event.target.value }))} maxLength={20} style={inputStyle} />
+            </FormField>
+            <FormField label="性别" required>
+              <select value={form.gender} onChange={event => setForm(current => ({ ...current, gender: event.target.value as '男' | '女' }))} style={inputStyle}>
+                <option value="男">男</option>
+                <option value="女">女</option>
+              </select>
+            </FormField>
+            <FormField label="手机号" required error={errors.phone}>
+              <input value={form.phone} onChange={event => setForm(current => ({ ...current, phone: event.target.value }))} maxLength={11} style={inputStyle} />
+            </FormField>
+            <FormField label="年龄">
+              <input type="number" min={18} max={65} value={form.age} onChange={event => setForm(current => ({ ...current, age: event.target.value }))} style={inputStyle} />
+            </FormField>
+            <FormField label="邮箱" error={errors.email}>
+              <input value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} style={inputStyle} />
+            </FormField>
+            <FormField label="学历">
+              <select value={form.education} onChange={event => setForm(current => ({ ...current, education: event.target.value }))} style={inputStyle}>
+                <option value="">请选择</option>
+                {educationOptions.map(option => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </FormField>
+            <FormField label="学校">
+              <input value={form.school} onChange={event => setForm(current => ({ ...current, school: event.target.value }))} style={inputStyle} />
+            </FormField>
+            <FormField label="专业">
+              <input value={form.major} onChange={event => setForm(current => ({ ...current, major: event.target.value }))} style={inputStyle} />
+            </FormField>
+          </div>
+
+          <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <label style={{ fontSize: 14, color: 'var(--text-secondary)' }}>全职</label>
+            <input type="checkbox" checked={form.isFullTime} onChange={event => setForm(current => ({ ...current, isFullTime: event.target.checked }))} />
+          </div>
         </div>
 
-        <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label style={{ fontSize: 14, color: 'var(--text-secondary)' }}>全职</label>
-          <input type="checkbox" checked={form.isFullTime} onChange={event => setForm(current => ({ ...current, isFullTime: event.target.checked }))} />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 24 }}>
+        <div className="modal-footer">
           <button className="btn btn-default" onClick={onClose} disabled={submitting}>取消</button>
           <button className="btn btn-primary" onClick={() => void handleSubmit()} disabled={submitting}>
             {submitting ? '提交中...' : '确定'}

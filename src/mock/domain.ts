@@ -238,7 +238,7 @@ export const assessmentStatusLabel = (status?: ExamRecord['status'] | null): str
 export const outreachStatusLabel = (status?: OutreachStatus): string => {
   if (status === 'connected') return '已建联'
   if (status === 'pending') return '待建联'
-  if (status === 'in_progress') return '建联中'
+  if (status === 'request_sent') return '好友请求已发送'
   if (status === 'failed') return '建联失败'
   return '-'
 }
@@ -246,6 +246,7 @@ export const outreachStatusLabel = (status?: OutreachStatus): string => {
 export const intentResultLabel = (result?: IntentResult): string => {
   if (result === 'accepted') return '接受'
   if (result === 'rejected') return '拒绝'
+  if (result === 'unknown') return '未获取'
   return '-'
 }
 
@@ -342,15 +343,24 @@ export const getApplicationFieldValue = (application: Application, field: string
     case 'position':
       return application.jobName
     case 'screener': {
-      const feedback = getLatestScreeningRecord(application)?.feedbacks.find(item => item.submittedAt)
+      const record = getLatestScreeningRecord(application)
+      if (!record) return '-'
+      if (record.participants.length > 0) return record.participants.map(item => item.assigneeName).join('、')
+      const feedback = record.feedbacks.find(item => item.submittedAt)
       return feedback?.assigneeName ?? '-'
     }
     case 'screeningTime': {
-      const feedback = getLatestScreeningRecord(application)?.feedbacks.find(item => item.submittedAt)
+      const record = getLatestScreeningRecord(application)
+      if (!record) return '-'
+      if (record.resultAt) return formatDateTime(record.resultAt)
+      const feedback = record.feedbacks.find(item => item.submittedAt)
       return formatDateTime(feedback?.submittedAt)
     }
     case 'screeningResult': {
-      const feedback = getLatestScreeningRecord(application)?.feedbacks.find(item => item.submittedAt)
+      const record = getLatestScreeningRecord(application)
+      if (!record) return '-'
+      if (record.finalResult) return screeningResultLabel(record.finalResult)
+      const feedback = record.feedbacks.find(item => item.submittedAt)
       return screeningResultLabel(feedback?.result ?? null)
     }
     case 'assessmentType': {
@@ -402,20 +412,19 @@ export const getApplicationFieldValue = (application: Application, field: string
     case 'interviewResult': {
       const record = getLatestInterviewRecord(application)
       if (!record) return '-'
+      if (record.finalResult) return interviewFinalResultLabel(record.finalResult)
       const completed = record.evaluations.filter(item => item.conclusion)
       return completed.map(item => `${item.interviewerName}:${item.conclusion}`).join('；') || '-'
     }
     case 'offerSentTime':
       return formatDate(getOfferDisplayTime(getLatestOfferRecord(application)))
     case 'offerSentStatus': {
-      const status = getLatestOfferRecord(application)?.status
-      return offerStatusLabel(status ?? null)
+      const record = getLatestOfferRecord(application)
+      return offerSendStatusLabel(record?.sendStatus ?? null)
     }
     case 'offerAcceptStatus': {
-      const status = getLatestOfferRecord(application)?.status
-      if (status === 'accepted') return '已接受'
-      if (status === 'rejected') return '已拒绝'
-      return '-'
+      const record = getLatestOfferRecord(application)
+      return offerResponseResultLabel(record?.responseResult ?? null)
     }
     case 'offerSender':
       return getLatestOfferRecord(application)?.operatorName ?? '-'
@@ -436,6 +445,120 @@ export const screeningResultLabel = (result: ScreeningResult | null): string => 
   if (result === 'pass') return '通过'
   if (result === 'fail') return '不通过'
   if (result === 'pending') return '待定'
+  return '-'
+}
+
+export const interviewFinalResultLabel = (result?: InterviewRecord['finalResult']): string => {
+  if (result === 'pass') return '通过'
+  if (result === 'fail') return '不通过'
+  if (result === 'pending') return '待定'
+  if (result === 'no_show') return '未到面'
+  return '-'
+}
+
+export const deriveScreeningRecordAfterTaskSubmit = (
+  record: ScreeningRecord,
+  payload: {
+    taskId: string
+    result: ScreeningResult
+    comment: string
+    submittedAt: string
+  },
+): ScreeningRecord => {
+  const feedbacks = record.feedbacks.map(item => (
+    item.taskId === payload.taskId
+      ? {
+          ...item,
+          result: payload.result,
+          comment: payload.comment,
+          submittedAt: payload.submittedAt,
+        }
+      : item
+  ))
+
+  const completedFeedbacks = feedbacks.filter(item => item.submittedAt)
+  const nextStatus = completedFeedbacks.length === 0
+    ? 'pending'
+    : completedFeedbacks.length === feedbacks.length
+      ? 'completed'
+      : 'partial'
+
+  if (record.resultSource === 'manual') {
+    return {
+      ...record,
+      feedbacks,
+      status: nextStatus,
+      updatedAt: payload.submittedAt,
+    }
+  }
+
+  return {
+    ...record,
+    feedbacks,
+    status: nextStatus,
+    finalResult: payload.result,
+    resultSource: 'task_auto',
+    resultAt: payload.submittedAt,
+    updatedAt: payload.submittedAt,
+  }
+}
+
+export const deriveInterviewRecordAfterEvaluationSubmit = (
+  record: InterviewRecord,
+  payload: {
+    taskId: string
+    conclusion: string
+    summary: string
+    dimensions: Record<string, string>
+    submittedAt: string
+  },
+): InterviewRecord => {
+  const evaluations = record.evaluations.map(item => (
+    item.taskId === payload.taskId
+      ? {
+          ...item,
+          conclusion: payload.conclusion,
+          summary: payload.summary,
+          dimensionScores: payload.dimensions,
+          submittedAt: payload.submittedAt,
+        }
+      : item
+  ))
+
+  const allCompleted = evaluations.length > 0 && evaluations.every(item => Boolean(item.submittedAt))
+  const allSatisfied = allCompleted && evaluations.every(item => item.conclusion === '满意')
+
+  if (record.resultSource === 'manual') {
+    return {
+      ...record,
+      evaluations,
+      status: allCompleted ? 'completed' : record.status,
+      updatedAt: payload.submittedAt,
+    }
+  }
+
+  return {
+    ...record,
+    evaluations,
+    status: allCompleted ? 'completed' : record.status,
+    finalResult: allSatisfied ? 'pass' : record.finalResult ?? null,
+    resultSource: allSatisfied ? 'task_auto' : record.resultSource ?? null,
+    resultAt: allSatisfied ? payload.submittedAt : record.resultAt ?? null,
+    updatedAt: payload.submittedAt,
+  }
+}
+
+export const offerSendStatusLabel = (status?: OfferRecord['sendStatus'] | null): string => {
+  if (status === 'pending') return '待发送'
+  if (status === 'sent') return '已发送'
+  if (status === 'cancelled') return '已取消'
+  return '-'
+}
+
+export const offerResponseResultLabel = (result?: OfferRecord['responseResult'] | null): string => {
+  if (result === 'pending') return '未答复'
+  if (result === 'accepted') return '接受'
+  if (result === 'rejected') return '拒绝'
   return '-'
 }
 
@@ -546,6 +669,10 @@ export const getValidPositionDefaultAssigneeIds = (
   return getPositionDefaultAssigneeIds(position, templateStageId)
     .filter(userId => validUserIds.has(userId))
 }
+
+export const isActiveOffer = (
+  offer: Pick<OfferRecord, 'sendStatus' | 'responseResult'>,
+): boolean => offer.sendStatus === 'pending' || (offer.sendStatus === 'sent' && offer.responseResult === 'pending')
 
 export const isActiveOfferStatus = (status: OfferRecord['status']): boolean => status === 'pending' || status === 'sent'
 
