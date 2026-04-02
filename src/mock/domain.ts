@@ -594,7 +594,7 @@ export const mapConclusionToTaskResult = (value: string): TaskResult => {
 
 export const canViewApplication = (user: User | null, application: Application, position?: Position): boolean => {
   if (!user) return false
-  if (user.role === 'admin') return true
+  if (user.role === 'admin' || user.role === 'recruitment_lead') return true
   if (user.role === 'interviewer') return false
   if (user.role === 'hr') {
     const managed = user.managedPositionIds ?? []
@@ -606,7 +606,7 @@ export const canViewApplication = (user: User | null, application: Application, 
 
 export const canViewTask = (user: User | null, task: Task): boolean => {
   if (!user) return false
-  if (user.role === 'admin' || user.role === 'hr') return true
+  if (user.role === 'admin' || user.role === 'hr' || user.role === 'recruitment_lead') return true
   return task.assigneeId === user.id
 }
 
@@ -662,7 +662,7 @@ export const getValidPositionDefaultAssigneeIds = (
 ): string[] => {
   const validUserIds = new Set(
     users
-      .filter(user => user.role === 'interviewer' && user.loginPreset)
+      .filter(user => user.status === 'active')
       .map(user => user.id),
   )
 

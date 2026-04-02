@@ -225,7 +225,7 @@ const TaskListPage: React.FC = () => {
   const transferCandidates = useMemo(() => {
     if (!detailTask) return []
     return mockStore.getUsers().filter(user => (
-      user.loginPreset &&
+      user.status === 'active' &&
       user.department === detailTask.assigneeDepartment &&
       user.id !== detailTask.assigneeId
     ))

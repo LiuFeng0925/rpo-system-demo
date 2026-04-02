@@ -12,6 +12,7 @@ const ProcessTemplateListPage = lazy(() => import('../pages/Settings/ProcessTemp
 const ProcessTemplateEditPage = lazy(() => import('../pages/Settings/ProcessTemplateEditPage'))
 const InterviewRoundListPage = lazy(() => import('../pages/Settings/InterviewRoundListPage'))
 const EvaluationFormListPage = lazy(() => import('../pages/Settings/EvaluationFormListPage'))
+const AccountListPage = lazy(() => import('../pages/Settings/AccountListPage'))
 const PositionListPage = lazy(() => import('../pages/Positions/PositionListPage'))
 const PositionDetailPage = lazy(() => import('../pages/Positions/PositionDetailPage'))
 
@@ -20,14 +21,15 @@ const Loading = () => <div className="loading">加载中...</div>
 const defaultRoute: Record<UserRole, string> = {
   admin: '/positions',
   hr: '/positions',
+  recruitment_lead: '/positions',
   interviewer: '/task-center',
 }
 
 // 路由权限配置
 const routeRoles: Record<string, UserRole[]> = {
-  '/positions': ['admin', 'hr'],
-  '/applications': ['admin', 'hr'],
-  '/task-center': ['admin', 'hr', 'interviewer'],
+  '/positions': ['admin', 'hr', 'recruitment_lead'],
+  '/applications': ['admin', 'hr', 'recruitment_lead'],
+  '/task-center': ['admin', 'hr', 'recruitment_lead', 'interviewer'],
   '/settings': ['admin'],
 }
 
@@ -62,6 +64,7 @@ const AppRouter: React.FC = () => (
         <Route path="settings/process-templates/edit" element={<RequireRole prefix="/settings"><Suspense fallback={<Loading />}><ProcessTemplateEditPage /></Suspense></RequireRole>} />
         <Route path="settings/interview-rounds" element={<RequireRole prefix="/settings"><Suspense fallback={<Loading />}><InterviewRoundListPage /></Suspense></RequireRole>} />
         <Route path="settings/interview-evaluation-forms" element={<RequireRole prefix="/settings"><Suspense fallback={<Loading />}><EvaluationFormListPage /></Suspense></RequireRole>} />
+        <Route path="settings/accounts" element={<RequireRole prefix="/settings"><Suspense fallback={<Loading />}><AccountListPage /></Suspense></RequireRole>} />
         <Route path="*" element={<RedirectToDefault />} />
       </Route>
     </Routes>

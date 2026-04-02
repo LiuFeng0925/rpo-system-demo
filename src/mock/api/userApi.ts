@@ -9,10 +9,12 @@ export const userApi = {
     return mockStore.getUsers()
   },
 
-  login: async (userId: string): Promise<User> => {
+  login: async (loginName: string, password: string): Promise<User> => {
     await delay()
-    const user = mockStore.getUsers().find(u => u.id === userId)
-    if (!user) throw new Error('用户不存在')
+    const user = mockStore.getUsers().find(u => u.loginName === loginName)
+    if (!user) throw new Error('账号不存在')
+    if (user.status !== 'active') throw new Error('账号已停用')
+    if (user.password !== password) throw new Error('密码错误')
     mockStore.setCurrentUser(user)
     return user
   },

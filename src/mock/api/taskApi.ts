@@ -24,12 +24,13 @@ const visibleTasksForCurrentUser = (
   }
 
   if (!currentUser) return []
-  if (currentUser.role === 'admin') return tasks
+  if (currentUser.role === 'admin' || currentUser.role === 'hr' || currentUser.role === 'recruitment_lead') return tasks
   return tasks.filter(task => task.assigneeId === currentUser.id)
 }
 
 const canOperateTaskInCenter = (user: User | null, task: Task) => {
   if (!user) return false
+  if (user.role === 'recruitment_lead') return false
   if (task.type === 'screening') {
     return user.role === 'admin' || user.role === 'hr' || user.id === task.assigneeId
   }
@@ -91,7 +92,7 @@ export const taskApi = {
 
     const targetUser = findUser(mockStore.getUsers(), payload.assigneeId)
     if (!targetUser) throw new Error('目标成员不存在')
-    if (!targetUser.loginPreset) throw new Error('目标成员未开通账号，无法转交')
+    if (targetUser.status !== 'active') throw new Error('目标成员账号已停用，无法转交')
     if (targetUser.department !== task.assigneeDepartment) throw new Error('仅可转交给同部门成员')
 
     const operator = getOperator()

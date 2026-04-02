@@ -4,39 +4,42 @@ import { useAuthStore } from '../../store/useAuthStore'
 import type { UserRole } from '../../typings/user'
 
 const roleLabel: Record<UserRole, string> = {
-  admin: '管理员',
-  hr: 'HR',
+  admin: '系统管理员',
+  hr: 'HR / RPO 专员',
+  recruitment_lead: '招聘负责人',
   interviewer: '面试官',
 }
 
 const defaultRoute: Record<UserRole, string> = {
   admin: '/positions',
   hr: '/positions',
+  recruitment_lead: '/positions',
   interviewer: '/task-center',
 }
 
 const demoAccounts = [
-  { role: '管理员', name: '张管理', description: '用于查看和维护系统配置' },
-  { role: 'HR', name: '王明', description: '用于查看岗位、推进候选人、处理招聘流程' },
-  { role: '面试官', name: '李强 / 周倩 / 孙岩 / 陈晨', description: '用于在任务中心处理面试任务' },
+  { role: '系统管理员', name: '张管理', description: '用于查看和维护系统配置、账号管理等后台能力' },
+  { role: 'HR / RPO 专员', name: '王明', description: '用于查看岗位、推进候选人、处理招聘流程' },
+  { role: '招聘负责人', name: '赵婷', description: '用于查看全局岗位、申请与任务推进情况' },
+  { role: '面试官', name: '李强 / 周倩 / 孙岩 / 陈晨', description: '用于在任务中心处理个人待办任务' },
 ]
 
 const demoSteps = [
   {
-    title: 'Step 1 · 管理员登录',
-    description: '查看环节设置、流程模板、面试轮次与评价表等基础配置。',
+    title: 'Step 1 · 系统管理员登录',
+    description: '查看账号管理、环节设置、流程模板、面试轮次与评价表等基础配置。',
   },
   {
-    title: 'Step 2 · 切换 HR',
+    title: 'Step 2 · 切换 HR / RPO 专员',
     description: '进入岗位管理与申请列表，查看候选人推进过程。',
   },
   {
-    title: 'Step 3 · 切换面试官',
-    description: '进入任务中心，处理个人待办任务。',
+    title: 'Step 3 · 切换招聘负责人',
+    description: '查看全局岗位、申请和任务推进情况。',
   },
   {
-    title: 'Step 4 · 返回 HR / 管理员',
-    description: '回看任务结果与流程闭环，完成整套 Demo 演示。',
+    title: 'Step 4 · 切换面试官',
+    description: '进入任务中心，处理个人待办任务。',
   },
 ]
 
@@ -48,9 +51,12 @@ const LoginPage: React.FC = () => {
   const login = useAuthStore(s => s.login)
   const loading = useAuthStore(s => s.loading)
   const [selectedUserId, setSelectedUserId] = useState('')
+  const [loginName, setLoginName] = useState('')
+  const [password, setPassword] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
 
   useEffect(() => {
-    fetchUsers()
+    void fetchUsers()
   }, [fetchUsers])
 
   useEffect(() => {
@@ -59,13 +65,27 @@ const LoginPage: React.FC = () => {
     }
   }, [currentUser, navigate])
 
-  const handleLogin = async () => {
-    if (!selectedUserId) return
-    await login(selectedUserId)
+  const loginUsers = users.filter(user => user.status === 'active')
+  const selectedUser = loginUsers.find(u => u.id === selectedUserId)
+
+  const handleAccountSelect = (userId: string) => {
+    setSelectedUserId(userId)
+    const user = loginUsers.find(item => item.id === userId)
+    if (!user) return
+    setLoginName(user.loginName)
+    setPassword(user.password)
+    setErrorMessage('')
   }
 
-  const loginUsers = users.filter(user => user.loginPreset)
-  const selectedUser = loginUsers.find(u => u.id === selectedUserId)
+  const handleLogin = async () => {
+    if (!loginName || !password) return
+    try {
+      setErrorMessage('')
+      await login(loginName, password)
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : '登录失败')
+    }
+  }
 
   return (
     <div style={{
@@ -270,18 +290,18 @@ const LoginPage: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ marginBottom: 24 }}>
+          <div style={{ marginBottom: 20 }}>
             <label style={{
               display: 'block',
               fontSize: 14,
               color: 'var(--text-secondary)',
               marginBottom: 8,
             }}>
-              选择账号
+              快捷选择账号
             </label>
             <select
               value={selectedUserId}
-              onChange={e => setSelectedUserId(e.target.value)}
+              onChange={e => handleAccountSelect(e.target.value)}
               style={{
                 width: '100%',
                 height: 40,
@@ -304,7 +324,7 @@ const LoginPage: React.FC = () => {
 
           {selectedUser && (
             <div style={{
-              marginBottom: 24,
+              marginBottom: 20,
               padding: '12px 16px',
               background: 'var(--primary-bg-light)',
               borderRadius: 'var(--radius-base)',
@@ -333,9 +353,50 @@ const LoginPage: React.FC = () => {
             </div>
           )}
 
+          <div style={{ marginBottom: 20 }}>
+            <label style={{
+              display: 'block',
+              fontSize: 14,
+              color: 'var(--text-secondary)',
+              marginBottom: 8,
+            }}>
+              登录名
+            </label>
+            <input
+              value={loginName}
+              onChange={e => setLoginName(e.target.value)}
+              placeholder="请输入登录名"
+              className="input"
+            />
+          </div>
+
+          <div style={{ marginBottom: 24 }}>
+            <label style={{
+              display: 'block',
+              fontSize: 14,
+              color: 'var(--text-secondary)',
+              marginBottom: 8,
+            }}>
+              密码
+            </label>
+            <input
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder="请输入密码"
+              type="password"
+              className="input"
+            />
+          </div>
+
+          {errorMessage && (
+            <div style={{ marginBottom: 16, fontSize: 13, color: 'var(--color-error)' }}>
+              {errorMessage}
+            </div>
+          )}
+
           <button
             className="btn btn-primary"
-            disabled={!selectedUserId || loading}
+            disabled={!loginName || !password || loading}
             onClick={handleLogin}
             style={{ width: '100%', height: 40, justifyContent: 'center', fontSize: 15 }}
           >

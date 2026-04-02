@@ -1,11 +1,16 @@
-export type UserRole = 'admin' | 'hr' | 'interviewer'
+export type UserRole = 'admin' | 'hr' | 'recruitment_lead' | 'interviewer'
+export type UserStatus = 'active' | 'inactive'
 
 export interface User {
   id: string
   name: string
+  loginName: string
+  password: string
   role: UserRole
   department: string
+  status: UserStatus
   managedPositionIds?: string[]
-  loginPreset?: boolean
   avatar?: string
+  createdAt: string
+  updatedAt: string
 }

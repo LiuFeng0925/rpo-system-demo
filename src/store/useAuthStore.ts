@@ -8,7 +8,7 @@ interface AuthStore {
   loading: boolean
   init: () => void
   fetchUsers: () => Promise<void>
-  login: (userId: string) => Promise<void>
+  login: (loginName: string, password: string) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -26,10 +26,15 @@ export const useAuthStore = create<AuthStore>((set) => ({
     set({ users })
   },
 
-  login: async (userId: string) => {
+  login: async (loginName: string, password: string) => {
     set({ loading: true })
-    const user = await userApi.login(userId)
-    set({ currentUser: user, loading: false })
+    try {
+      const user = await userApi.login(loginName, password)
+      set({ currentUser: user, loading: false })
+    } catch (error) {
+      set({ loading: false })
+      throw error
+    }
   },
 
   logout: async () => {

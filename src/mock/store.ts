@@ -138,6 +138,16 @@ const normalizePosition = (position: Position): Position => ({
   status: position.status ?? 'open',
 })
 
+const normalizeUser = (user: User): User => ({
+  ...user,
+  loginName: user.loginName || user.id,
+  password: user.password || '123456',
+  status: user.status ?? 'active',
+  managedPositionIds: Array.isArray(user.managedPositionIds) ? user.managedPositionIds : [],
+  createdAt: user.createdAt ?? '2026-04-02T09:00:00+08:00',
+  updatedAt: user.updatedAt ?? user.createdAt ?? '2026-04-02T09:00:00+08:00',
+})
+
 const normalizeLegacyOfferRecord = (record: OfferRecord): OfferRecord => {
   if (record.sendStatus && record.responseResult) {
     return {
@@ -360,6 +370,23 @@ const normalizeTask = (task: Task, applications: Application[]): Task => {
   }
 }
 
+const mergeUsersWithDefaults = (users: User[]): User[] => {
+  const normalizedUsers = users.map(user => normalizeUser(user))
+  const userMap = new Map(normalizedUsers.map(user => [user.id, user]))
+
+  const mergedUsers = defaultUsers.map(defaultUser => {
+    const normalizedDefaultUser = normalizeUser(defaultUser)
+    return userMap.get(normalizedDefaultUser.id) ?? normalizedDefaultUser
+  })
+
+  normalizedUsers.forEach(user => {
+    if (defaultUsers.some(defaultUser => defaultUser.id === user.id)) return
+    mergedUsers.push(user)
+  })
+
+  return mergedUsers
+}
+
 export { normalizeLegacyOfferRecord }
 
 export const mockStore = {
@@ -406,13 +433,19 @@ export const mockStore = {
   saveTasks: (data: Task[]) => save(KEYS.tasks, data),
 
   // Users
-  getUsers: (): User[] => load(KEYS.users, defaultUsers),
+  getUsers: (): User[] => {
+    const users = mergeUsersWithDefaults(load(KEYS.users, defaultUsers) as User[])
+    save(KEYS.users, users)
+    return users
+  },
+  saveUsers: (data: User[]) => save(KEYS.users, data),
 
   // Current User
   getCurrentUser: (): User | null => {
     try {
       const raw = localStorage.getItem(KEYS.currentUser)
-      return raw ? JSON.parse(raw) : null
+      if (!raw) return null
+      return normalizeUser(JSON.parse(raw) as User)
     } catch {
       return null
     }

@@ -77,11 +77,11 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
   )
 
   const selectableUsers = useMemo(
-    () => mockStore.getUsers().filter(user => user.role === 'interviewer' && user.loginPreset),
+    () => mockStore.getUsers().filter(user => user.status === 'active'),
     [],
   )
-  const interviewerUsers = useMemo(
-    () => mockStore.getUsers().filter(user => user.role === 'interviewer'),
+  const allUsers = useMemo(
+    () => mockStore.getUsers(),
     [],
   )
   const selectableUserIds = useMemo(
@@ -298,7 +298,7 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
                                 已失效默认人员：
                                 {invalidAssigneeIds.map(assigneeId => (
                                   <span key={assigneeId} style={{ marginLeft: 6 }}>
-                                    {interviewerUsers.find(user => user.id === assigneeId)?.name ?? assigneeId}
+                                    {allUsers.find(user => user.id === assigneeId)?.name ?? assigneeId}
                                   </span>
                                 ))}
                               </div>

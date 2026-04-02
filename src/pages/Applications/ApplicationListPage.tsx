@@ -127,10 +127,7 @@ const PROBATION_STATUS_OPTIONS: Array<{ value: Exclude<ProbationStatus, null>; l
 ]
 
 const getSelectableInterviewers = () => (
-  mockStore.getUsers().filter(user => (
-    user.role === 'interviewer' &&
-    user.loginPreset
-  ))
+  mockStore.getUsers().filter(user => user.status === 'active')
 )
 const INTERVIEW_METHOD_LABELS: Record<InterviewMethod, string> = {
   Video: '视频',

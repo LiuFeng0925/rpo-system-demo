@@ -178,7 +178,7 @@ const saveApplicationsAndTasks = (applications: Application[], tasks: Task[]) =>
 const visibleApplicationsForUser = (applications: Application[]): Application[] => {
   const currentUser = mockStore.getCurrentUser()
   if (!currentUser) return []
-  if (currentUser.role === 'admin') return applications
+  if (currentUser.role === 'admin' || currentUser.role === 'recruitment_lead') return applications
   if (currentUser.role === 'interviewer') return []
   const managedPositionIds = new Set(currentUser.managedPositionIds ?? [])
   const positions = mockStore.getPositions()
@@ -694,7 +694,7 @@ export const applicationApi = {
       assigneeIds.forEach(assigneeId => {
         const assignee = users.find(user => user.id === assigneeId)
         if (!assignee) return
-        if (!assignee.loginPreset) throw new Error(`${assignee.name}未开通账号，无法安排筛选`)
+        if (assignee.status !== 'active') throw new Error(`${assignee.name}账号已停用，无法安排筛选`)
         const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         record.participants.push({
           assigneeId: assignee.id,
@@ -925,7 +925,7 @@ export const applicationApi = {
     payload.interviewerIds.forEach(interviewerId => {
       const interviewer = users.find(user => user.id === interviewerId)
       if (!interviewer) return
-      if (!interviewer.loginPreset) throw new Error(`${interviewer.name}未开通账号，无法安排面试`)
+      if (interviewer.status !== 'active') throw new Error(`${interviewer.name}账号已停用，无法安排面试`)
       const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       interviewRecord.interviewers.push({
         interviewerId: interviewer.id,
@@ -1032,7 +1032,7 @@ export const applicationApi = {
     const rebuiltTasks: Task[] = payload.interviewerIds.flatMap(interviewerId => {
       const interviewer = users.find(user => user.id === interviewerId)
       if (!interviewer) return []
-      if (!interviewer.loginPreset) throw new Error(`${interviewer.name}未开通账号，无法安排面试`)
+      if (interviewer.status !== 'active') throw new Error(`${interviewer.name}账号已停用，无法安排面试`)
       return [{
         id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         applicationId: targetTask.applicationId,

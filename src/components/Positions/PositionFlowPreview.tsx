@@ -35,8 +35,8 @@ const PositionFlowPreview: React.FC<Props> = ({
   defaultStageAssignees,
   onChange,
 }) => {
-  const interviewerUsers = mockStore.getUsers().filter(user => user.role === 'interviewer')
-  const selectableUsers = interviewerUsers.filter(user => user.loginPreset)
+  const allUsers = mockStore.getUsers()
+  const selectableUsers = allUsers.filter(user => user.status === 'active')
   const selectableUserIds = new Set(selectableUsers.map(user => user.id))
 
   const updateStageAssignees = (
@@ -131,7 +131,7 @@ const PositionFlowPreview: React.FC<Props> = ({
                   <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-error)' }}>
                     已失效默认人员：
                     {invalidAssigneeIds.map(assigneeId => {
-                      const invalidUser = interviewerUsers.find(user => user.id === assigneeId)
+                      const invalidUser = allUsers.find(user => user.id === assigneeId)
                       return (
                         <span key={assigneeId} style={{ marginLeft: 6 }}>
                           {invalidUser?.name ?? assigneeId}

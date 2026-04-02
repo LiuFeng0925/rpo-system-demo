@@ -11,11 +11,13 @@ const titleMap: Record<string, string> = {
   '/settings/process-templates': '系统设置',
   '/settings/interview-rounds': '系统设置',
   '/settings/interview-evaluation-forms': '系统设置',
+  '/settings/accounts': '账号管理',
 }
 
 const roleLabel: Record<UserRole, string> = {
-  admin: '管理员',
-  hr: 'HR',
+  admin: '系统管理员',
+  hr: 'HR / RPO 专员',
+  recruitment_lead: '招聘负责人',
   interviewer: '面试官',
 }
 

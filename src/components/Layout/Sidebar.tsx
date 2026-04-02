@@ -18,14 +18,14 @@ const navGroups: NavGroup[] = [
   {
     label: '招聘管理',
     items: [
-      { label: '岗位管理', path: '/positions', roles: ['admin', 'hr'] },
-      { label: '申请列表', path: '/applications', roles: ['admin', 'hr'] },
+      { label: '岗位管理', path: '/positions', roles: ['admin', 'hr', 'recruitment_lead'] },
+      { label: '申请列表', path: '/applications', roles: ['admin', 'hr', 'recruitment_lead'] },
     ],
   },
   {
     label: '任务中心',
     items: [
-      { label: '任务列表', path: '/task-center', roles: ['admin', 'hr', 'interviewer'] },
+      { label: '任务列表', path: '/task-center', roles: ['admin', 'hr', 'recruitment_lead', 'interviewer'] },
     ],
   },
   {
@@ -35,6 +35,7 @@ const navGroups: NavGroup[] = [
       { label: '流程模板', path: '/settings/process-templates', roles: ['admin'] },
       { label: '面试轮次设置', path: '/settings/interview-rounds', roles: ['admin'] },
       { label: '面试评价表', path: '/settings/interview-evaluation-forms', roles: ['admin'] },
+      { label: '账号管理', path: '/settings/accounts', roles: ['admin'] },
     ],
   },
 ]
