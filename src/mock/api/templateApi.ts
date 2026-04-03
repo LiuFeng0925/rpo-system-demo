@@ -29,12 +29,13 @@ export const templateApi = {
       throw new Error('模板名称已存在')
     }
     const now = nowIso()
+    const nextId = `tpl-${Date.now()}`
     const newTpl: ProcessTemplate = {
       ...data,
       name: normalizedName,
       description: data.description.trim(),
-      stages: normalizeTemplateStages(data.stages),
-      id: `tpl-${Date.now()}`,
+      stages: normalizeTemplateStages(data.stages, nextId),
+      id: nextId,
       createdAt: now,
       updatedAt: now,
     }
@@ -56,7 +57,7 @@ export const templateApi = {
       ...data,
       name: nextName ?? templates[idx].name,
       description: data.description?.trim() ?? templates[idx].description,
-      stages: data.stages ? normalizeTemplateStages(data.stages) : templates[idx].stages,
+      stages: data.stages ? normalizeTemplateStages(data.stages, id) : templates[idx].stages,
       updatedAt: nowIso(),
     }
     mockStore.saveTemplates(templates)
@@ -82,7 +83,7 @@ export const templateApi = {
       ...tpl,
       id: `tpl-${Date.now()}`,
       name: `${tpl.name} 副本`,
-      stages: cloneTemplateStagesWithNewIds(tpl.stages),
+      stages: cloneTemplateStagesWithNewIds(tpl.stages, `tpl-${Date.now()}`),
       isSystem: false,
       enabled: tpl.enabled,
       createdAt: now,

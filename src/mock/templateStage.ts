@@ -1,41 +1,123 @@
-import type { Stage } from '../typings/stage'
+import { TYPE_DEFAULTS } from '../components/Settings/stageMeta'
+import type { Stage, AnyStageType, StageType } from '../typings/stage'
 import type { ProcessTemplate, StageInTemplate } from '../typings/template'
 
 const buildRandomId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
+const STAGE_TYPE_MIGRATION_MAP: Record<AnyStageType, StageType> = {
+  lead: 'lead',
+  intent_communication: 'intent_communication',
+  screening: 'screening',
+  assessment: 'assessment',
+  interview: 'interview',
+  offer: 'offer',
+  onboarding: 'onboarding',
+  probation: 'probation',
+  Lead: 'lead',
+  IntentCommunication: 'intent_communication',
+  Screening: 'screening',
+  Exam: 'assessment',
+  Interview: 'interview',
+  Offer: 'offer',
+  Onboarding: 'onboarding',
+  Probation: 'probation',
+  Custom: 'screening',
+}
+
 export const createTemplateStageId = () => buildRandomId('template-stage')
+
+export const toStageType = (value: AnyStageType): StageType => STAGE_TYPE_MIGRATION_MAP[value] ?? 'screening'
 
 export const sortTemplateStages = <T extends Pick<StageInTemplate, 'order'>>(stages: T[]): T[] => (
   [...stages].sort((left, right) => left.order - right.order)
 )
 
-export const normalizeTemplateStages = (stages: StageInTemplate[]): StageInTemplate[] => (
-  sortTemplateStages(stages).map((stage, index) => ({
+const normalizeTemplateStage = (
+  stage: StageInTemplate,
+  templateId?: string,
+  fallbackOrder?: number,
+): StageInTemplate => {
+  const stageType = toStageType(stage.stageType)
+  const defaults = TYPE_DEFAULTS[stageType]
+  const order = stage.order ?? fallbackOrder ?? 1
+
+  return {
     ...stage,
     templateStageId: stage.templateStageId || createTemplateStageId(),
-    order: index + 1,
-    displayFields: [...stage.displayFields],
-    operations: [...stage.operations],
-  }))
+    templateId: stage.templateId || templateId || '',
+    stageType,
+    stageName: stage.stageName,
+    order,
+    isSystemStart: stage.isSystemStart ?? order === 1,
+    displayFields: [...defaults.displayFields],
+    operations: [...defaults.operations],
+  }
+}
+
+export const normalizeTemplateStages = (
+  stages: StageInTemplate[],
+  templateId?: string,
+): StageInTemplate[] => (
+  sortTemplateStages(stages).map((stage, index) => normalizeTemplateStage(stage, templateId, index + 1))
 )
 
-export const createStageInTemplate = (stage: Pick<Stage, 'id' | 'name' | 'type' | 'displayFields' | 'operations'>, order: number): StageInTemplate => ({
+export const createStageInTemplate = (stage: Pick<Stage, 'id' | 'name' | 'type' | 'displayFields' | 'operations'>, order: number, templateId = ''): StageInTemplate => ({
   templateStageId: createTemplateStageId(),
+  templateId,
   stageId: stage.id,
   stageName: stage.name,
-  stageType: stage.type,
+  stageType: toStageType(stage.type),
   order,
+  isSystemStart: order === 1,
   displayFields: [...stage.displayFields],
   operations: [...stage.operations],
 })
 
-export const cloneTemplateStagesWithNewIds = (stages: StageInTemplate[]): StageInTemplate[] => (
+export const buildTemplateStageDraft = (order: number, templateId = ''): StageInTemplate => {
+  const isSystemStart = order === 0
+  const stageType: StageType = isSystemStart ? 'lead' : 'screening'
+  const defaults = TYPE_DEFAULTS[stageType]
+
+  return {
+    templateStageId: createTemplateStageId(),
+    templateId,
+    stageType,
+    stageName: isSystemStart ? '线索' : '',
+    order: order + 1,
+    isSystemStart,
+    displayFields: [...defaults.displayFields],
+    operations: [...defaults.operations],
+  }
+}
+
+export const changeTemplateStageType = (stage: StageInTemplate, stageType: StageType): StageInTemplate => {
+  if (stage.isSystemStart) {
+    return {
+      ...stage,
+      stageType: 'lead',
+      stageName: '线索',
+      displayFields: [...TYPE_DEFAULTS.lead.displayFields],
+      operations: [...TYPE_DEFAULTS.lead.operations],
+    }
+  }
+
+  const defaults = TYPE_DEFAULTS[stageType]
+  return {
+    ...stage,
+    stageType,
+    displayFields: [...defaults.displayFields],
+    operations: [...defaults.operations],
+  }
+}
+
+export const cloneTemplateStagesWithNewIds = (stages: StageInTemplate[], templateId?: string): StageInTemplate[] => (
   normalizeTemplateStages(stages.map(stage => ({
     ...stage,
+    templateId: templateId ?? stage.templateId,
     templateStageId: createTemplateStageId(),
     displayFields: [...stage.displayFields],
     operations: [...stage.operations],
-  })))
+  })), templateId)
 )
 
 export const findTemplateStageById = (

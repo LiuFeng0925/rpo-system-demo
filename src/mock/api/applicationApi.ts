@@ -2,7 +2,6 @@ import {
   addMinutesToIso,
   buildAssessmentReportUrl,
   clone,
-  findStage,
   findTemplate,
   getCurrentStageRecord,
   getTemplateStageFromTemplate,
@@ -12,6 +11,7 @@ import {
   probationStatusLabel,
   shouldUnlockCandidate,
 } from '../domain'
+import { TYPE_DEFAULTS } from '../../components/Settings/stageMeta'
 import { mockStore } from '../store'
 import type {
   Application,
@@ -47,10 +47,14 @@ const getOperator = () => {
 const getCurrentStageContext = (application: Application) => {
   const currentStageRecord = getCurrentStageRecord(application)
   if (!currentStageRecord) throw new Error('当前申请缺少有效环节记录')
-  const currentStage = findStage(mockStore.getStages(), currentStageRecord.stageId)
-  if (!currentStage) throw new Error('当前环节不存在')
+  const { currentTemplateStage } = getCurrentTemplateStage(application)
 
-  return { currentStageRecord, currentStage }
+  return {
+    currentStageRecord,
+    currentTemplateStage,
+    currentStageType: currentTemplateStage.stageType,
+    currentStageOperations: TYPE_DEFAULTS[currentTemplateStage.stageType]?.operations ?? [],
+  }
 }
 
 const getCurrentTemplateStage = (application: Application, templates = mockStore.getTemplates()) => {
@@ -67,7 +71,7 @@ const ensureCurrentStageOperation = (
   errorMessage: string,
 ) => {
   const context = getCurrentStageContext(application)
-  if (!context.currentStage.operations.includes(operationId)) {
+  if (!context.currentStageOperations.includes(operationId)) {
     throw new Error(errorMessage)
   }
   return context
@@ -79,7 +83,7 @@ const ensureRecordOperationByStageType = (
   errorMessage: string,
 ) => {
   const context = getCurrentStageContext(application)
-  if (context.currentStage.type !== expectedStageType) {
+  if (context.currentStageType !== expectedStageType) {
     throw new Error(errorMessage)
   }
   return context
@@ -87,10 +91,10 @@ const ensureRecordOperationByStageType = (
 
 const ensureRecordOutreachAvailability = (application: Application) => {
   const context = getCurrentStageContext(application)
-  if (context.currentStage.type !== 'IntentCommunication') {
+  if (context.currentStageType !== 'intent_communication') {
     throw new Error('当前环节不可记录建联')
   }
-  if (!context.currentStage.operations.includes('initiate_outreach') && !context.currentStage.operations.includes('record_outreach')) {
+  if (!context.currentStageOperations.includes('initiate_outreach') && !context.currentStageOperations.includes('record_outreach')) {
     throw new Error('当前环节不可记录建联')
   }
   return context
@@ -98,11 +102,12 @@ const ensureRecordOutreachAvailability = (application: Application) => {
 
 const createStageRecord = (applicationId: string, templateStage: StageInTemplate): StageRecord => {
   const timestamp = nowIso()
+  const stageId = templateStage.stageId ?? templateStage.templateStageId
   return {
     id: `stage-record-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     applicationId,
     templateStageId: templateStage.templateStageId,
-    stageId: templateStage.stageId,
+    stageId,
     stageName: templateStage.stageName,
     stageType: templateStage.stageType,
     startTime: timestamp,
@@ -208,7 +213,7 @@ const ensureOfferStageEntryAllowed = (applications: Application[], ids: string[]
     const application = applications.find(item => item.id === id)
     if (!application) return
 
-    if (resolver(application) !== 'Offer') return
+    if (resolver(application) !== 'offer') return
 
     if (candidateIds.has(application.candidateId)) {
       throw new Error('同一候选人不能同时进入多个 Offer 环节')
@@ -248,11 +253,11 @@ const syncIntentCommunicationDefaults = (application: Application, markedAt: str
 const applyStageEntryDefaults = (application: Application, stageType: StageType, markedAt: string): Application => {
   const operator = getOperator()
 
-  if (stageType === 'IntentCommunication') {
+  if (stageType === 'intent_communication') {
     return syncIntentCommunicationDefaults(application, markedAt, '进入意向沟通环节，系统已自动同步建联结果')
   }
 
-  if (stageType === 'Offer') {
+  if (stageType === 'offer') {
     const latestRecord = getLatestMarkedRecord(application.offerRecords)
     const shouldCreateNew = !latestRecord || !isActiveOfferStatus(latestRecord.status)
     const record: OfferRecord = shouldCreateNew
@@ -287,7 +292,7 @@ const applyStageEntryDefaults = (application: Application, stageType: StageType,
     }, '进入 Offer 环节，系统已自动标记为待发 Offer')
   }
 
-  if (stageType === 'Onboarding') {
+  if (stageType === 'onboarding') {
     const latestRecord = getLatestMarkedRecord(application.onboardingRecords)
     const record: OnboardingRecord = latestRecord
       ? {
@@ -322,7 +327,7 @@ const applyStageEntryDefaults = (application: Application, stageType: StageType,
     }, '进入入职环节，系统已自动标记为待入职')
   }
 
-  if (stageType === 'Probation') {
+  if (stageType === 'probation') {
     const latestRecord = getLatestMarkedRecord(application.probationRecords)
     const record: ProbationRecord = latestRecord
       ? {
@@ -432,7 +437,7 @@ export const applicationApi = {
       sourceChannel: profile.sourceChannel,
       isFullTime: profile.isFullTime,
       candidateProfile: profile,
-      currentStageId: firstStage.stageId,
+      currentStageId: firstStage.stageId ?? firstStage.templateStageId,
       currentTemplateStageId: firstStage.templateStageId,
       processTemplateId: template.id,
       jobId: position.id,
@@ -573,7 +578,7 @@ export const applicationApi = {
       const nextRecord = createStageRecord(application.id, nextStage)
       const movedApplication = appendInteraction({
         ...closed,
-        currentStageId: nextStage.stageId,
+        currentStageId: nextStage.stageId ?? nextStage.templateStageId,
         currentTemplateStageId: nextStage.templateStageId,
         updatedAt: nextRecord.createdAt,
         stageRecords: [...closed.stageRecords, nextRecord],
@@ -613,7 +618,7 @@ export const applicationApi = {
       nextRecord.remark = 'HR 手动转移环节'
       const movedApplication = {
         ...appendInteraction(closed, `申请已转移到 ${targetStage.stageName}`),
-        currentStageId: targetStage.stageId,
+        currentStageId: targetStage.stageId ?? targetStage.templateStageId,
         currentTemplateStageId: targetStage.templateStageId,
         updatedAt: nextRecord.createdAt,
         stageRecords: [...closed.stageRecords, nextRecord],
@@ -1333,7 +1338,7 @@ export const applicationApi = {
     const applications = mockStore.getApplications()
     const target = applications.find(application => application.id === applicationId)
     if (!target) throw new Error('申请不存在')
-    ensureRecordOperationByStageType(target, 'Screening', '当前环节不可记录筛选')
+    ensureRecordOperationByStageType(target, 'screening', '当前环节不可记录筛选')
     const { currentStageRecord } = getCurrentStageContext(target)
     const operator = getOperator()
     const timestamp = nowIso()
@@ -1412,7 +1417,7 @@ export const applicationApi = {
     const applications = mockStore.getApplications()
     const target = applications.find(application => application.id === applicationId)
     if (!target) throw new Error('申请不存在')
-    ensureRecordOperationByStageType(target, 'Interview', '当前环节不可记录面试')
+    ensureRecordOperationByStageType(target, 'interview', '当前环节不可记录面试')
     const { currentStageRecord } = getCurrentStageContext(target)
     const operator = getOperator()
     const timestamp = nowIso()

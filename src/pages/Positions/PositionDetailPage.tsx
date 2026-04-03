@@ -80,6 +80,20 @@ const PositionDetailPage: React.FC = () => {
         processTemplateId: payload.processTemplateId,
         processTemplateName: payload.processTemplateName,
         defaultStageAssignees: payload.defaultStageAssignees,
+        ownerIds: payload.ownerIds,
+        flowConfig: {
+          ...position.flowConfig,
+          baseConfig: {
+            ...position.flowConfig.baseConfig,
+            ownerId: payload.ownerIds[0],
+          },
+          notifyConfig: {
+            enableStageReminder: payload.notificationsEnabled,
+            enableTaskNotification: payload.notificationsEnabled,
+            enableSystemMessage: payload.notificationsEnabled,
+          },
+          stageConfigs: payload.stageConfigs,
+        },
       })
       success('保存成功')
       setShowFlowConfigModal(false)

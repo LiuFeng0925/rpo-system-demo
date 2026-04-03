@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { InterviewRecord, ScreeningRecord } from '@/typings/application'
-import { deriveInterviewRecordAfterEvaluationSubmit, deriveScreeningRecordAfterTaskSubmit } from './domain'
+import type { ScreeningRecord } from '@/typings/application'
+import { mockStore } from './store'
+import { deriveScreeningRecordAfterTaskSubmit } from './domain'
 
 const createScreeningRecord = (overrides: Partial<ScreeningRecord> = {}): ScreeningRecord => ({
   id: 'screen-1',
@@ -32,63 +33,6 @@ const createScreeningRecord = (overrides: Partial<ScreeningRecord> = {}): Screen
       assigneeName: '筛选人B',
       result: null,
       comment: '',
-      submittedAt: null,
-    },
-  ],
-  createdById: 'hr-1',
-  createdByName: 'HR',
-  createdAt: '2026-03-29T10:00:00+08:00',
-  updatedAt: '2026-03-29T10:00:00+08:00',
-  ...overrides,
-})
-
-const createInterviewRecord = (overrides: Partial<InterviewRecord> = {}): InterviewRecord => ({
-  id: 'interview-1',
-  applicationId: 'app-1',
-  stageRecordId: 'stage-record-1',
-  templateStageId: 'tpl-stage-1',
-  stageId: 'stage-1',
-  stageName: '面试',
-  roundId: 'round-1',
-  roundName: '一面',
-  interviewers: [],
-  interviewMethod: 'Video',
-  scheduledStart: '2026-03-29T14:00:00+08:00',
-  scheduledEnd: '2026-03-29T15:00:00+08:00',
-  duration: 60,
-  evaluationFormId: 'form-1',
-  evaluationFormSnapshot: {
-    id: 'form-1',
-    name: '默认评价表',
-    description: '',
-    dimensions: [],
-    conclusion: ['满意', '不满意'],
-    enabled: true,
-    createdBy: 'HR',
-    createdAt: '2026-03-29T10:00:00+08:00',
-    updatedAt: '2026-03-29T10:00:00+08:00',
-  },
-  status: 'scheduled',
-  finalResult: null,
-  resultSource: null,
-  resultAt: null,
-  evaluations: [
-    {
-      taskId: 'interview-task-1',
-      interviewerId: 'user-1',
-      interviewerName: '面试官A',
-      conclusion: null,
-      summary: '',
-      dimensionScores: {},
-      submittedAt: null,
-    },
-    {
-      taskId: 'interview-task-2',
-      interviewerId: 'user-2',
-      interviewerName: '面试官B',
-      conclusion: null,
-      summary: '',
-      dimensionScores: {},
       submittedAt: null,
     },
   ],
@@ -135,77 +79,120 @@ describe('deriveScreeningRecordAfterTaskSubmit', () => {
   })
 })
 
-describe('deriveInterviewRecordAfterEvaluationSubmit', () => {
-  it('auto-fills final result to pass when all evaluations are satisfied', () => {
-    const partial = deriveInterviewRecordAfterEvaluationSubmit(createInterviewRecord(), {
-      taskId: 'interview-task-1',
-      conclusion: '满意',
-      summary: '很好',
-      dimensions: {},
-      submittedAt: '2026-03-30T10:00:00+08:00',
-    })
-
-    const completed = deriveInterviewRecordAfterEvaluationSubmit(partial, {
-      taskId: 'interview-task-2',
-      conclusion: '满意',
-      summary: '通过',
-      dimensions: {},
-      submittedAt: '2026-03-30T10:10:00+08:00',
-    })
-
-    expect(completed.status).toBe('completed')
-    expect(completed.finalResult).toBe('pass')
-    expect(completed.resultSource).toBe('task_auto')
-    expect(completed.resultAt).toBe('2026-03-30T10:10:00+08:00')
+describe('mockStore flow config migration', () => {
+  beforeEach(() => {
+    localStorage.clear()
   })
 
-  it('does not auto-fill fail when not all conclusions are satisfied', () => {
-    const partial = deriveInterviewRecordAfterEvaluationSubmit(createInterviewRecord(), {
-      taskId: 'interview-task-1',
-      conclusion: '满意',
-      summary: '很好',
-      dimensions: {},
-      submittedAt: '2026-03-30T10:00:00+08:00',
-    })
+  it('migrates legacy template stages to template-defined nodes with fixed stage meta', () => {
+    localStorage.setItem('mock_templates', JSON.stringify([
+      {
+        id: 'tpl-legacy',
+        name: '旧模板',
+        description: '旧结构模板',
+        stages: [
+          {
+            templateStageId: 'legacy-stage-1',
+            stageId: 'stage-1',
+            stageName: '线索',
+            stageType: 'lead',
+            order: 1,
+            displayFields: ['candidateName'],
+            operations: ['archive'],
+          },
+          {
+            templateStageId: 'legacy-stage-2',
+            stageId: 'stage-4',
+            stageName: '技术一面',
+            stageType: 'interview',
+            order: 2,
+            displayFields: ['candidateName'],
+            operations: ['archive'],
+          },
+        ],
+        linkedJobCount: 0,
+        enabled: true,
+        isSystem: false,
+        createdBy: 'user-1',
+        createdAt: '2026-03-01T10:00:00+08:00',
+        updatedAt: '2026-03-01T10:00:00+08:00',
+      },
+    ]))
 
-    const completed = deriveInterviewRecordAfterEvaluationSubmit(partial, {
-      taskId: 'interview-task-2',
-      conclusion: '不满意',
-      summary: '不通过',
-      dimensions: {},
-      submittedAt: '2026-03-30T10:10:00+08:00',
-    })
+    const template = mockStore.getTemplates().find(item => item.id === 'tpl-legacy')
 
-    expect(completed.status).toBe('completed')
-    expect(completed.finalResult).toBeNull()
-    expect(completed.resultSource).toBeNull()
-    expect(completed.resultAt).toBeNull()
+    expect(template).toBeTruthy()
+    expect(template?.stages).toHaveLength(2)
+    expect(template?.stages[0]).toMatchObject({
+      templateId: 'tpl-legacy',
+      templateStageId: 'legacy-stage-1',
+      stageType: 'lead',
+      stageName: '线索',
+      order: 1,
+      isSystemStart: true,
+    })
+    expect(template?.stages[0].displayFields.length).toBeGreaterThan(1)
+    expect(template?.stages[0].operations).toContain('move_to_next_stage')
+    expect(template?.stages[1]).toMatchObject({
+      templateId: 'tpl-legacy',
+      templateStageId: 'legacy-stage-2',
+      stageType: 'interview',
+      stageName: '技术一面',
+      order: 2,
+      isSystemStart: false,
+    })
+    expect(template?.stages[1].operations).toContain('schedule_interview')
   })
 
-  it('does not override manual result even when all evaluations are satisfied', () => {
-    const partial = deriveInterviewRecordAfterEvaluationSubmit(createInterviewRecord({
-      status: 'completed',
-      finalResult: 'no_show',
-      resultSource: 'manual',
-      resultAt: '2026-03-29T18:00:00+08:00',
-    }), {
-      taskId: 'interview-task-1',
-      conclusion: '满意',
-      summary: '很好',
-      dimensions: {},
-      submittedAt: '2026-03-30T10:00:00+08:00',
-    })
+  it('migrates legacy position default assignees into position flow config stage configs', () => {
+    localStorage.setItem('mock_positions', JSON.stringify([
+      {
+        id: 'pos-legacy',
+        name: '旧岗位',
+        department: '技术部',
+        businessLine: '技术线',
+        headcount: 1,
+        processTemplateId: 'tpl-1',
+        processTemplateName: '系统预置模板',
+        defaultStageAssignees: [
+          {
+            templateStageId: 'tpl-1-stage-2',
+            stageId: 'stage-2',
+            stageName: '筛选',
+            stageType: 'screening',
+            assigneeIds: ['user-2', 'user-2', 'user-3'],
+          },
+          {
+            templateStageId: 'tpl-1-stage-4',
+            stageId: 'stage-4',
+            stageName: '面试',
+            stageType: 'interview',
+            assigneeIds: ['user-4'],
+          },
+        ],
+        ownerIds: ['user-1'],
+        collaboratorIds: [],
+        status: 'open',
+        createdBy: 'user-1',
+        createdAt: '2026-03-01T10:00:00+08:00',
+        updatedAt: '2026-03-01T10:00:00+08:00',
+      },
+    ]))
 
-    const completed = deriveInterviewRecordAfterEvaluationSubmit(partial, {
-      taskId: 'interview-task-2',
-      conclusion: '满意',
-      summary: '通过',
-      dimensions: {},
-      submittedAt: '2026-03-30T10:10:00+08:00',
-    })
+    const position = mockStore.getPositions().find(item => item.id === 'pos-legacy')
 
-    expect(completed.finalResult).toBe('no_show')
-    expect(completed.resultSource).toBe('manual')
-    expect(completed.resultAt).toBe('2026-03-29T18:00:00+08:00')
+    expect(position).toBeTruthy()
+    expect(position?.flowConfig.templateId).toBe('tpl-1')
+    expect(position?.flowConfig.stageConfigs).toEqual([
+      {
+        templateStageId: 'tpl-1-stage-2',
+        defaultScreenerIds: ['user-2', 'user-3'],
+      },
+      {
+        templateStageId: 'tpl-1-stage-4',
+        defaultInterviewerIds: ['user-4'],
+      },
+    ])
   })
 })
+

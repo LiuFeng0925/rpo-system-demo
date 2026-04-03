@@ -1,15 +1,14 @@
 import type { StageType } from '../../typings/stage'
 
 export const STAGE_TYPE_LABELS: Record<StageType, string> = {
-  Lead: '线索',
-  IntentCommunication: '意向沟通',
-  Screening: '筛选',
-  Exam: '考评',
-  Interview: '面试',
-  Offer: 'Offer',
-  Onboarding: '入职',
-  Probation: '转正/过保',
-  Custom: '自定义',
+  lead: '线索',
+  intent_communication: '意向沟通',
+  screening: '筛选',
+  assessment: '考评',
+  interview: '面试',
+  offer: 'Offer',
+  onboarding: '入职',
+  probation: '转正/过保',
 }
 
 export const DISPLAY_FIELD_LABELS: Record<string, string> = {
@@ -64,11 +63,11 @@ export const OPERATION_LABELS: Record<string, string> = {
 }
 
 export const TYPE_DEFAULTS: Record<StageType, { displayFields: string[]; operations: string[] }> = {
-  Lead: {
+  lead: {
     displayFields: ['candidateName', 'phone', 'applyTime', 'education', 'gender', 'age'],
     operations: ['move_to_next_stage', 'move_to_stage', 'archive'],
   },
-  IntentCommunication: {
+  intent_communication: {
     displayFields: [
       'candidateName',
       'phone',
@@ -82,11 +81,11 @@ export const TYPE_DEFAULTS: Record<StageType, { displayFields: string[]; operati
     ],
     operations: ['initiate_outreach', 'move_to_next_stage', 'move_to_stage'],
   },
-  Screening: {
+  screening: {
     displayFields: ['candidateName', 'phone', 'applyTime', 'education', 'gender', 'age', 'screener', 'screeningTime', 'screeningResult'],
     operations: ['initiate_screening', 'move_to_next_stage', 'move_to_stage', 'archive'],
   },
-  Exam: {
+  assessment: {
     displayFields: [
       'candidateName',
       'phone',
@@ -103,38 +102,33 @@ export const TYPE_DEFAULTS: Record<StageType, { displayFields: string[]; operati
     ],
     operations: ['initiate_exam', 'move_to_next_stage', 'move_to_stage', 'archive'],
   },
-  Interview: {
+  interview: {
     displayFields: ['candidateName', 'phone', 'applyTime', 'education', 'gender', 'age', 'interviewRound', 'interviewer', 'interviewTime', 'interviewResult'],
     operations: ['schedule_interview', 'move_to_next_stage', 'move_to_stage', 'archive'],
   },
-  Offer: {
+  offer: {
     displayFields: ['candidateName', 'phone', 'applyTime', 'education', 'gender', 'age', 'offerSentTime', 'offerSentStatus', 'offerAcceptStatus', 'offerSender'],
     operations: ['mark_offer_status', 'move_to_next_stage', 'move_to_stage', 'archive'],
   },
-  Onboarding: {
+  onboarding: {
     displayFields: ['candidateName', 'phone', 'applyTime', 'education', 'gender', 'age', 'onboardingTime', 'onboardingStatus'],
     operations: ['mark_onboard_status', 'move_to_next_stage', 'move_to_stage', 'archive'],
   },
-  Probation: {
+  probation: {
     displayFields: ['candidateName', 'phone', 'applyTime', 'education', 'gender', 'age', 'probationEndTime', 'probationStatus'],
     operations: ['mark_probation_status', 'archive'],
-  },
-  Custom: {
-    displayFields: [],
-    operations: [],
   },
 }
 
 export const TYPE_ALLOWED_OPERATIONS: Record<StageType, string[]> = {
-  Lead: TYPE_DEFAULTS.Lead.operations,
-  IntentCommunication: [...TYPE_DEFAULTS.IntentCommunication.operations],
-  Screening: TYPE_DEFAULTS.Screening.operations,
-  Exam: TYPE_DEFAULTS.Exam.operations,
-  Interview: TYPE_DEFAULTS.Interview.operations,
-  Offer: TYPE_DEFAULTS.Offer.operations,
-  Onboarding: TYPE_DEFAULTS.Onboarding.operations,
-  Probation: TYPE_DEFAULTS.Probation.operations,
-  Custom: [],
+  lead: TYPE_DEFAULTS.lead.operations,
+  intent_communication: [...TYPE_DEFAULTS.intent_communication.operations],
+  screening: TYPE_DEFAULTS.screening.operations,
+  assessment: TYPE_DEFAULTS.assessment.operations,
+  interview: TYPE_DEFAULTS.interview.operations,
+  offer: TYPE_DEFAULTS.offer.operations,
+  onboarding: TYPE_DEFAULTS.onboarding.operations,
+  probation: TYPE_DEFAULTS.probation.operations,
 }
 
 export const ALL_DISPLAY_FIELDS = Object.keys(DISPLAY_FIELD_LABELS)

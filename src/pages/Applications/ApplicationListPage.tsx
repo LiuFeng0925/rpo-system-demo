@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ApplicationDetail from '../../components/Applications/ApplicationDetail'
 import CreateApplicationModal, { type CreateApplicationFormValue } from '../../components/Applications/CreateApplicationModal'
-import MultiSelectDropdown from '../../components/MultiSelectDropdown'
 import {
   APPLICATION_OPERATION_META,
   getApplicationOperationLabel,
   isSingleOnlyOperation,
   type ApplicationOperationId,
 } from '../../components/Applications/applicationOperationMeta'
+import { TYPE_DEFAULTS } from '../../components/Settings/stageMeta'
+import MultiSelectDropdown from '../../components/MultiSelectDropdown'
 import { ToastList } from '../../components/Toast'
 import { useToast } from '../../hooks/useToast'
 import {
@@ -28,6 +29,7 @@ import {
   toDateTimeLocalValue,
 } from '../../mock/domain'
 import { mockStore } from '../../mock/store'
+import { toStageType } from '../../mock/templateStage'
 import { useApplicationStore } from '../../store/useApplicationStore'
 import { useAuthStore } from '../../store/useAuthStore'
 import { useStageStore } from '../../store/useStageStore'
@@ -36,7 +38,8 @@ import { useTemplateStore } from '../../store/useTemplateStore'
 import type { Application, ArchiveReason, OnboardingStatus, ProbationStatus } from '../../typings/application'
 import type { InterviewMethod } from '../../typings/interviewRound'
 import type { Task } from '../../typings/task'
-import type { ProcessTemplate } from '../../typings/template'
+import type { ProcessTemplate, StageInTemplate } from '../../typings/template'
+import type { StageType } from '../../typings/stage'
 
 type SortDirection = 'asc' | 'desc'
 
@@ -218,6 +221,50 @@ const buildStageTabs = (
   ]
 }
 
+const getTemplateStageType = (
+  templateStage: StageInTemplate | Application['stageRecords'][number] | null,
+  stages: ReturnType<typeof useStageStore.getState>['stages'],
+): StageType | null => {
+  if (!templateStage) return null
+  if ('stageType' in templateStage && templateStage.stageType) return toStageType(templateStage.stageType)
+  if ('stageId' in templateStage && templateStage.stageId) {
+    const matchedStage = stages.find(stage => stage.id === templateStage.stageId)
+    return matchedStage ? toStageType(matchedStage.type) : null
+  }
+  return null
+}
+
+const getRowActionByStageType = (stageType: StageType | null): ApplicationOperationId | null => {
+  switch (stageType) {
+    case 'intent_communication':
+      return 'record_outreach'
+    case 'screening':
+      return 'record_screening'
+    case 'interview':
+      return 'record_interview'
+    case 'offer':
+      return 'mark_offer_status'
+    case 'onboarding':
+      return 'mark_onboard_status'
+    case 'probation':
+      return 'mark_probation_status'
+    default:
+      return null
+  }
+}
+
+const getTemplateStageOperations = (stageType: StageType | null): ApplicationOperationId[] => {
+  if (!stageType) return []
+  return TYPE_DEFAULTS[stageType].operations.filter(
+    (operation): operation is ApplicationOperationId => operation in APPLICATION_OPERATION_META,
+  )
+}
+
+const getTemplateStageDisplayFields = (stageType: StageType | null): string[] => {
+  if (!stageType) return DEFAULT_FIELDS
+  return TYPE_DEFAULTS[stageType].displayFields
+}
+
 const ApplicationListPage: React.FC = () => {
   const navigate = useNavigate()
   const currentUser = useAuthStore(state => state.currentUser)
@@ -338,15 +385,20 @@ const ApplicationListPage: React.FC = () => {
   const currentTemplateStage = effectiveStageId && effectiveStageId !== 'archived'
     ? currentTemplate?.stages.find(stage => stage.templateStageId === effectiveStageId)
       ?? applications.find(application => application.currentTemplateStageId === effectiveStageId)?.stageRecords.find(record => record.endTime === null)
+      ?? null
     : null
-  const currentStageConfig = currentTemplateStage && 'stageId' in currentTemplateStage
-    ? stages.find(stage => stage.id === currentTemplateStage.stageId) ?? null
-    : null
-  const stageOperations = useMemo(
-    () => (currentStageConfig?.operations ?? []).filter((operation): operation is ApplicationOperationId => operation in APPLICATION_OPERATION_META),
-    [currentStageConfig?.operations],
+  const currentStageType = useMemo(
+    () => getTemplateStageType(currentTemplateStage, stages),
+    [currentTemplateStage, stages],
   )
-  const defaultVisibleFields = normalizeFields(currentStageConfig?.displayFields ?? DEFAULT_FIELDS, DEFAULT_FIELDS)
+  const stageOperations = useMemo(
+    () => getTemplateStageOperations(currentStageType),
+    [currentStageType],
+  )
+  const defaultVisibleFields = useMemo(
+    () => normalizeFields(getTemplateStageDisplayFields(currentStageType), DEFAULT_FIELDS),
+    [currentStageType],
+  )
   const columnStorageKey = `application_columns_${currentUser?.id ?? 'anonymous'}_${effectiveJobId ?? 'none'}_${effectiveStageId ?? 'none'}`
   const filterStorageKey = `application_filters_${currentUser?.id ?? 'anonymous'}_${effectiveJobId ?? 'none'}_${effectiveStageId ?? 'none'}`
   const visibleFields = useMemo(() => {
@@ -361,8 +413,8 @@ const ApplicationListPage: React.FC = () => {
     [filterOverrides, filterStorageKey],
   )
   const availableColumnFields = useMemo(
-    () => Array.from(new Set([...DEFAULT_FIELDS, ...(currentStageConfig?.displayFields ?? [])])),
-    [currentStageConfig?.displayFields],
+    () => Array.from(new Set([...DEFAULT_FIELDS, ...getTemplateStageDisplayFields(currentStageType)])),
+    [currentStageType],
   )
 
   const filteredApplications = useMemo(() => {
@@ -442,28 +494,10 @@ const ApplicationListPage: React.FC = () => {
     return Array.from(map.entries())
   }, [jobs])
 
-  const rowActionOperation = useMemo<ApplicationOperationId | null>(() => {
-    if (!currentStageConfig) return null
-
-    switch (currentStageConfig.type) {
-      case 'IntentCommunication':
-        return currentStageConfig.operations.includes('initiate_outreach') || currentStageConfig.operations.includes('record_outreach')
-          ? 'record_outreach'
-          : null
-      case 'Screening':
-        return 'record_screening'
-      case 'Interview':
-        return 'record_interview'
-      case 'Offer':
-        return 'mark_offer_status'
-      case 'Onboarding':
-        return 'mark_onboard_status'
-      case 'Probation':
-        return 'mark_probation_status'
-      default:
-        return null
-    }
-  }, [currentStageConfig])
+  const rowActionOperation = useMemo<ApplicationOperationId | null>(
+    () => getRowActionByStageType(currentStageType),
+    [currentStageType],
+  )
 
 
   const refreshPageData = useCallback(async () => {
@@ -1468,9 +1502,12 @@ const ApplicationListPage: React.FC = () => {
       {detailApplicationId && !detailLoading && !detailError && detailApplication && (
         <ApplicationDetail
           application={detailApplication}
-          stageOperations={(stages.find(stage => stage.id === detailApplication.currentStageId)?.operations ?? []).filter(
-            (operation): operation is ApplicationOperationId => operation in APPLICATION_OPERATION_META,
-          )}
+          stageOperations={getTemplateStageOperations(getTemplateStageType(
+            currentTemplate?.stages.find(stage => stage.templateStageId === detailApplication.currentTemplateStageId)
+              ?? detailApplication.stageRecords.find(record => record.endTime === null)
+              ?? null,
+            stages,
+          ))}
           onClose={() => setDetailApplicationId(null)}
           onRefresh={refreshDetailApplication}
           showRefreshHint={detailHasExternalUpdate}

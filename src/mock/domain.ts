@@ -652,7 +652,11 @@ export const getPositionDefaultAssigneeIds = (
   templateStageId: string | null | undefined,
 ): string[] => {
   if (!position || !templateStageId) return []
-  return position.defaultStageAssignees.find(item => item.templateStageId === templateStageId)?.assigneeIds ?? []
+  const stageConfig = position.flowConfig?.stageConfigs.find(item => item.templateStageId === templateStageId)
+  if (stageConfig) {
+    return stageConfig.defaultScreenerIds ?? stageConfig.defaultInterviewerIds ?? []
+  }
+  return position.defaultStageAssignees?.find(item => item.templateStageId === templateStageId)?.assigneeIds ?? []
 }
 
 export const getValidPositionDefaultAssigneeIds = (

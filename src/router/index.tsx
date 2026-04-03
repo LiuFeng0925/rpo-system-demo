@@ -7,7 +7,7 @@ import type { UserRole } from '../typings/user'
 const LoginPage = lazy(() => import('../pages/Login/LoginPage'))
 const ApplicationListPage = lazy(() => import('../pages/Applications/ApplicationListPage'))
 const TaskListPage = lazy(() => import('../pages/Tasks/TaskListPage'))
-const StageListPage = lazy(() => import('../pages/Settings/StageListPage'))
+const StageListPage = lazy(() => import('../pages/Settings/StageListPage')) // 环节类型说明页
 const ProcessTemplateListPage = lazy(() => import('../pages/Settings/ProcessTemplateListPage'))
 const ProcessTemplateEditPage = lazy(() => import('../pages/Settings/ProcessTemplateEditPage'))
 const InterviewRoundListPage = lazy(() => import('../pages/Settings/InterviewRoundListPage'))

@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { mockStore } from '../../mock/store'
-import { createStageInTemplate } from '../../mock/templateStage'
+import {
+  buildPositionFlowStageConfigs,
+  syncPositionDefaultStageAssignees,
+} from '../../mock/positionFlowConfig'
+import { createStageInTemplate, toStageType } from '../../mock/templateStage'
 import { useStageStore } from '../../store/useStageStore'
 import { useTemplateStore } from '../../store/useTemplateStore'
-import type { Position, PositionStageDefaultAssignee } from '../../typings/position'
+import type { Position, PositionFlowStageConfig, PositionStageDefaultAssignee } from '../../typings/position'
 import type { Stage } from '../../typings/stage'
 import type { ProcessTemplate, StageInTemplate } from '../../typings/template'
 import PositionFlowLiteEditor from './PositionFlowLiteEditor'
@@ -17,7 +21,10 @@ export interface PositionFlowConfigSubmitValue {
   headcount: number
   processTemplateId: string
   processTemplateName: string
+  ownerIds: string[]
+  notificationsEnabled: boolean
   defaultStageAssignees: PositionStageDefaultAssignee[]
+  stageConfigs: PositionFlowStageConfig[]
 }
 
 interface Props {
@@ -36,18 +43,7 @@ interface TemplateDraft {
   stages: StageInTemplate[]
 }
 
-const createTemplatePreview = (draft: TemplateDraft): ProcessTemplate => ({
-  id: 'draft-template',
-  name: draft.name || '未命名流程',
-  description: draft.description,
-  stages: draft.stages,
-  linkedJobCount: 0,
-  enabled: true,
-  isSystem: false,
-  createdBy: mockStore.getCurrentUser()?.name ?? '当前用户',
-  createdAt: '',
-  updatedAt: '',
-})
+type TemplateDrawerMode = 'create' | 'edit' | null
 
 const createDefaultDraft = (leadStage: Stage | undefined): TemplateDraft => ({
   name: '',
@@ -65,25 +61,15 @@ const cloneTemplateDraft = (template: ProcessTemplate | null | undefined): Templ
   })) ?? [],
 })
 
-const syncDefaultStageAssignees = (
-  stages: StageInTemplate[],
-  currentConfigs: PositionStageDefaultAssignee[],
-): PositionStageDefaultAssignee[] => (
-  stages
-    .filter((stage): stage is StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] } => (
-      stage.stageType === 'Screening' || stage.stageType === 'Interview'
-    ))
-    .map(stage => {
-      const existing = currentConfigs.find(item => item.templateStageId === stage.templateStageId)
-      return {
-        templateStageId: stage.templateStageId,
-        stageId: stage.stageId,
-        stageName: stage.stageName,
-        stageType: stage.stageType,
-        assigneeIds: existing?.assigneeIds ?? [],
-      }
-    })
-)
+const normalizeStageTypeKey = (value: Stage['type'] | StageInTemplate['stageType']) => String(toStageType(value as Parameters<typeof toStageType>[0]))
+const isLeadStage = (stage: Pick<Stage, 'type'> | Pick<StageInTemplate, 'stageType'>) => normalizeStageTypeKey('type' in stage ? stage.type : stage.stageType) === 'lead'
+
+const isAssignableStage = (
+  stage: StageInTemplate,
+): stage is StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] } => {
+  const stageType = normalizeStageTypeKey(stage.stageType)
+  return stageType === 'screening' || stageType === 'interview'
+}
 
 const validateTemplateDraft = (draft: TemplateDraft): string | null => {
   if (!draft.name.trim()) return '请输入模板名称'
@@ -91,6 +77,7 @@ const validateTemplateDraft = (draft: TemplateDraft): string | null => {
   if (!draft.description.trim()) return '请输入模板描述'
   if (draft.description.trim().length > 500) return '模板描述最多 500 个字符'
   if (draft.stages.length === 0) return '请至少保留 1 个环节'
+  if (draft.stages.some(stage => !stage.stageName.trim())) return '请填写所有环节名称'
   return null
 }
 
@@ -113,13 +100,11 @@ const PositionFlowConfigModal: React.FC<Props> = ({
   const [name, setName] = useState('')
   const [department, setDepartment] = useState('')
   const [headcount, setHeadcount] = useState(1)
-  const [flowMode, setFlowMode] = useState<'existing' | 'new'>('existing')
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const [defaultStageAssignees, setDefaultStageAssignees] = useState<PositionStageDefaultAssignee[]>([])
-  const [existingDraft, setExistingDraft] = useState<TemplateDraft>({ name: '', description: '', stages: [] })
   const [newDraft, setNewDraft] = useState<TemplateDraft>({ name: '', description: '', stages: [] })
-  const [isEditingExistingTemplate, setIsEditingExistingTemplate] = useState(false)
-  const [sessionCreatedTemplateId, setSessionCreatedTemplateId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState<TemplateDraft>({ name: '', description: '', stages: [] })
+  const [templateDrawerMode, setTemplateDrawerMode] = useState<TemplateDrawerMode>(null)
   const [submitting, setSubmitting] = useState(false)
   const initializedKeyRef = useRef<string | null>(null)
 
@@ -132,11 +117,11 @@ const PositionFlowConfigModal: React.FC<Props> = ({
   useEffect(() => {
     if (open) return
     initializedKeyRef.current = null
-    setSessionCreatedTemplateId(null)
+    setTemplateDrawerMode(null)
   }, [open])
 
   const leadStage = useMemo(
-    () => stages.find(stage => stage.type === 'Lead'),
+    () => stages.find(stage => isLeadStage(stage)),
     [stages],
   )
 
@@ -152,6 +137,16 @@ const PositionFlowConfigModal: React.FC<Props> = ({
     [selectedTemplateId, templates],
   )
 
+  const selectableUsers = useMemo(
+    () => mockStore.getUsers().filter(user => user.status === 'active'),
+    [],
+  )
+
+  const userLabelMap = useMemo(
+    () => Object.fromEntries(mockStore.getUsers().map(user => [user.id, user.name])),
+    [],
+  )
+
   const activeStageCounts = useMemo(() => {
     if (!currentTemplate) return new Map<string, number>()
     return mockStore.getApplications()
@@ -161,14 +156,6 @@ const PositionFlowConfigModal: React.FC<Props> = ({
         return map
       }, new Map<string, number>())
   }, [currentTemplate])
-
-  const previewTemplate = useMemo(() => {
-    if (flowMode === 'new') return createTemplatePreview(newDraft)
-    if (isEditingExistingTemplate) return createTemplatePreview(existingDraft)
-    return currentTemplate
-  }, [currentTemplate, existingDraft, flowMode, isEditingExistingTemplate, newDraft])
-
-  const showReadOnlyPreview = flowMode === 'existing' && !isEditingExistingTemplate
 
   useEffect(() => {
     if (!open || !leadStage) return
@@ -182,70 +169,76 @@ const PositionFlowConfigModal: React.FC<Props> = ({
     setName(initialPosition?.name ?? '')
     setDepartment(initialPosition?.department ?? '')
     setHeadcount(initialPosition?.headcount ?? 1)
-    setFlowMode(initialTemplateId ? 'existing' : 'new')
     setSelectedTemplateId(initialTemplateId)
-    setExistingDraft(cloneTemplateDraft(initialTemplate))
+    setDefaultStageAssignees(syncPositionDefaultStageAssignees(initialTemplate?.stages ?? [], initialPosition?.defaultStageAssignees ?? []))
     setNewDraft(createDefaultDraft(leadStage))
-    setIsEditingExistingTemplate(false)
-    setDefaultStageAssignees(syncDefaultStageAssignees(initialTemplate?.stages ?? [], initialPosition?.defaultStageAssignees ?? []))
-    setSessionCreatedTemplateId(null)
+    setEditDraft(cloneTemplateDraft(initialTemplate))
+    setTemplateDrawerMode(null)
     initializedKeyRef.current = initKey
   }, [initialPosition, leadStage, mode, open, selectableTemplates, templates])
 
   useEffect(() => {
-    if (!open || flowMode !== 'existing' || selectedTemplateId || !selectableTemplates[0]) return
+    if (!open || selectedTemplateId || !selectableTemplates[0]) return
     setSelectedTemplateId(selectableTemplates[0].id)
-    setExistingDraft(cloneTemplateDraft(selectableTemplates[0]))
-    setIsEditingExistingTemplate(false)
-  }, [flowMode, open, selectableTemplates, selectedTemplateId])
+  }, [open, selectableTemplates, selectedTemplateId])
 
   useEffect(() => {
-    if (!open) return
-    if (!previewTemplate) {
-      setDefaultStageAssignees([])
-      return
-    }
-    setDefaultStageAssignees(current => syncDefaultStageAssignees(previewTemplate.stages, current))
-  }, [open, previewTemplate])
-
-  useEffect(() => {
-    if (!open || flowMode !== 'existing' || !currentTemplate || isEditingExistingTemplate) return
-    setExistingDraft(cloneTemplateDraft(currentTemplate))
-  }, [currentTemplate, flowMode, isEditingExistingTemplate, open])
-
-  const hasUnsavedNewFlowDraft = useMemo(
-    () => newDraft.name.trim().length > 0 || newDraft.description.trim().length > 0 || newDraft.stages.length > 1,
-    [newDraft],
-  )
-
-  const handleSwitchFlowMode = (nextMode: 'existing' | 'new') => {
-    if (nextMode === flowMode) return
-
-    if (flowMode === 'new' && nextMode === 'existing' && hasUnsavedNewFlowDraft) {
-      const confirmed = window.confirm('未保存的新流程将丢弃，是否继续？')
-      if (!confirmed) return
-      setNewDraft(createDefaultDraft(leadStage))
-    }
-
-    if (nextMode === 'existing' && !selectedTemplateId && selectableTemplates[0]) {
-      setSelectedTemplateId(selectableTemplates[0].id)
-    }
-
-    setIsEditingExistingTemplate(false)
-    setFlowMode(nextMode)
-  }
+    if (!open || !currentTemplate || templateDrawerMode === 'edit') return
+    setDefaultStageAssignees(current => syncPositionDefaultStageAssignees(currentTemplate.stages, current))
+  }, [currentTemplate, open, templateDrawerMode])
 
   const handleSelectTemplate = (templateId: string) => {
     setSelectedTemplateId(templateId)
     const nextTemplate = templates.find(template => template.id === templateId) ?? null
-    setExistingDraft(cloneTemplateDraft(nextTemplate))
-    setIsEditingExistingTemplate(false)
+    setDefaultStageAssignees(current => syncPositionDefaultStageAssignees(nextTemplate?.stages ?? [], current))
   }
 
-  const persistNewTemplate = async () => {
+  const defaultAssigneeStages = useMemo(
+    () => (currentTemplate?.stages ?? []).slice().sort((left, right) => left.order - right.order).filter(isAssignableStage),
+    [currentTemplate],
+  )
+
+  const updateStageAssignees = (
+    stage: StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] },
+    assigneeIds: string[],
+  ) => {
+    const nextConfigs = defaultStageAssignees.filter(item => item.templateStageId !== stage.templateStageId)
+
+    setDefaultStageAssignees([
+      ...nextConfigs,
+      {
+        templateStageId: stage.templateStageId,
+        stageId: stage.stageId,
+        stageName: stage.stageName,
+        stageType: stage.stageType,
+        assigneeIds,
+      },
+    ])
+  }
+
+  const openCreateDrawer = () => {
+    setTemplateDrawerMode('create')
+  }
+
+  const openEditDrawer = () => {
+    if (!currentTemplate) {
+      onError('请选择流程模板')
+      return
+    }
+
+    setEditDraft(cloneTemplateDraft(currentTemplate))
+    setTemplateDrawerMode('edit')
+  }
+
+  const closeTemplateDrawer = () => {
+    setTemplateDrawerMode(null)
+  }
+
+  const handleSaveNewTemplate = async () => {
     const validationMessage = validateTemplateDraft(newDraft)
     if (validationMessage) {
-      throw new Error(validationMessage)
+      onError(validationMessage)
+      return
     }
 
     const createdTemplate = await createTemplate({
@@ -259,40 +252,44 @@ const PositionFlowConfigModal: React.FC<Props> = ({
     })
 
     setSelectedTemplateId(createdTemplate.id)
-    setExistingDraft(cloneTemplateDraft(createdTemplate))
-    setFlowMode('existing')
-    setIsEditingExistingTemplate(false)
-    setSessionCreatedTemplateId(createdTemplate.id)
+    setDefaultStageAssignees(current => syncPositionDefaultStageAssignees(createdTemplate.stages, current))
     setNewDraft(createDefaultDraft(leadStage))
+    setTemplateDrawerMode(null)
     onSuccess('流程模板创建成功')
-    return createdTemplate
   }
 
-  const handleSaveExistingTemplate = async () => {
+  const handleSaveEditTemplate = async () => {
     if (!currentTemplate) {
       onError('请选择流程模板')
       return
     }
 
-    const validationMessage = validateTemplateDraft(existingDraft)
+    const validationMessage = validateTemplateDraft(editDraft)
     if (validationMessage) {
       onError(validationMessage)
       return
     }
 
     await updateTemplate(currentTemplate.id, {
-      name: existingDraft.name.trim(),
-      description: existingDraft.description.trim(),
-      stages: existingDraft.stages,
+      name: editDraft.name.trim(),
+      description: editDraft.description.trim(),
+      stages: editDraft.stages,
       enabled: currentTemplate.enabled,
     })
 
-    setIsEditingExistingTemplate(false)
+    const updatedTemplate = {
+      ...currentTemplate,
+      name: editDraft.name.trim(),
+      description: editDraft.description.trim(),
+      stages: editDraft.stages,
+    }
+
+    setDefaultStageAssignees(current => syncPositionDefaultStageAssignees(updatedTemplate.stages, current))
+    setTemplateDrawerMode(null)
     onSuccess('模板修改成功')
   }
 
   const validatePositionFields = () => {
-    if (mode !== 'create') return
     if (!name.trim()) throw new Error('请输入岗位名称')
     if (!department) throw new Error('请选择所属部门')
     if (headcount < 1) throw new Error('招聘人数至少为 1')
@@ -305,12 +302,8 @@ const PositionFlowConfigModal: React.FC<Props> = ({
     try {
       validatePositionFields()
 
-      if (flowMode === 'existing' && isEditingExistingTemplate) {
-        throw new Error('请先保存或取消模板编辑')
-      }
-
-      if (flowMode === 'new') {
-        throw new Error('请先保存并使用该流程')
+      if (templateDrawerMode) {
+        throw new Error('请先保存或关闭流程抽屉')
       }
 
       const finalTemplate = currentTemplate
@@ -319,21 +312,27 @@ const PositionFlowConfigModal: React.FC<Props> = ({
         throw new Error('请选择流程模板')
       }
 
+      const syncedAssignees = syncPositionDefaultStageAssignees(finalTemplate.stages, defaultStageAssignees)
+
       await onSubmit({
         name: name.trim(),
         department,
         headcount,
         processTemplateId: finalTemplate.id,
         processTemplateName: finalTemplate.name,
-        defaultStageAssignees: syncDefaultStageAssignees(finalTemplate.stages, defaultStageAssignees),
+        defaultStageAssignees: syncedAssignees,
+        ownerIds: initialPosition?.ownerIds ?? [],
+        notificationsEnabled: Boolean(
+          initialPosition?.flowConfig.notifyConfig?.enableStageReminder
+          ?? initialPosition?.flowConfig.notifyConfig?.enableTaskNotification
+          ?? initialPosition?.flowConfig.notifyConfig?.enableSystemMessage
+          ?? true,
+        ),
+        stageConfigs: buildPositionFlowStageConfigs(finalTemplate.stages, syncedAssignees),
       })
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '保存失败'
-      if (sessionCreatedTemplateId && currentTemplate?.id === sessionCreatedTemplateId && errorMessage !== '请先保存并使用该流程') {
-        onError(`流程模板已保存，但岗位创建失败：${errorMessage}`)
-      } else {
-        onError(errorMessage)
-      }
+      onError(errorMessage)
     } finally {
       setSubmitting(false)
     }
@@ -341,163 +340,178 @@ const PositionFlowConfigModal: React.FC<Props> = ({
 
   if (!open) return null
 
+  const drawerDraft = templateDrawerMode === 'create' ? newDraft : editDraft
+  const drawerTemplate = currentTemplate
+
   return (
-    <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-      <div className="modal" style={{ width: 1120, maxWidth: 'calc(100vw - 48px)', maxHeight: '88vh', overflow: 'hidden', background: '#fff', borderRadius: 'var(--radius-lg)', boxShadow: '0 12px 40px rgba(0,0,0,0.16)', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color-soft)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>{mode === 'create' ? '创建岗位' : '编辑流程与默认面试官'}</div>
-          <button className="btn btn-link" style={{ fontSize: 18 }} onClick={onClose} disabled={submitting}>×</button>
-        </div>
-
-        <div style={{ padding: 24, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
-          {mode === 'create' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
-              <div className="form-item" style={{ marginBottom: 0 }}>
-                <label className="form-label required">岗位名称</label>
-                <input className="input" value={name} maxLength={50} onChange={event => setName(event.target.value)} />
-              </div>
-
-              <div className="form-item" style={{ marginBottom: 0 }}>
-                <label className="form-label required">所属部门</label>
-                <select className="select" value={department} onChange={event => setDepartment(event.target.value)}>
-                  <option value="">请选择</option>
-                  {POSITION_DEPARTMENTS.map(item => (
-                    <option key={item} value={item}>{item}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-item" style={{ marginBottom: 0 }}>
-                <label className="form-label required">招聘人数</label>
-                <input className="input" type="number" min={1} value={headcount} onChange={event => setHeadcount(Number(event.target.value) || 1)} />
-              </div>
-            </div>
-          )}
-
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 500, marginBottom: 12 }}>流程配置</div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-              <button
-                className="btn btn-default"
-                style={{ borderColor: flowMode === 'existing' ? 'var(--primary-color)' : undefined, color: flowMode === 'existing' ? 'var(--primary-color)' : undefined }}
-                onClick={() => handleSwitchFlowMode('existing')}
-              >
-                选择已有模板
-              </button>
-              <button
-                className="btn btn-default"
-                style={{ borderColor: flowMode === 'new' ? 'var(--primary-color)' : undefined, color: flowMode === 'new' ? 'var(--primary-color)' : undefined }}
-                onClick={() => handleSwitchFlowMode('new')}
-              >
-                新建流程
-              </button>
-            </div>
-
-            {flowMode === 'existing' && (
-              <>
-                <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 16 }}>
-                  <div className="form-item" style={{ flex: 1, marginBottom: 0 }}>
-                    <label className="form-label required">流程模板</label>
-                    <select className="select" value={selectedTemplateId} onChange={event => handleSelectTemplate(event.target.value)}>
-                      <option value="">请选择</option>
-                      {selectableTemplates.map(template => (
-                        <option key={template.id} value={template.id}>
-                          {template.name}
-                          {!template.enabled ? '（已停用）' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {selectedTemplateId && (
-                    <button className="btn btn-default" style={{ marginTop: 24 }} onClick={() => setIsEditingExistingTemplate(current => !current)}>
-                      {isEditingExistingTemplate ? '收起编辑' : '编辑模板'}
-                    </button>
-                  )}
-                </div>
-
-                {isEditingExistingTemplate && (
-                  <div style={{ marginBottom: 16 }}>
-                    <PositionFlowLiteEditor
-                      mode="existing"
-                      templateName={existingDraft.name}
-                      templateDescription={existingDraft.description}
-                      stages={existingDraft.stages}
-                      defaultStageAssignees={defaultStageAssignees}
-                      availableStages={stages}
-                      isTemplateInUse={(currentTemplate?.linkedJobCount ?? 0) > 0 && activeStageCounts.size > 0}
-                      linkedJobCount={currentTemplate?.linkedJobCount ?? 0}
-                      activeStageCounts={activeStageCounts}
-                      onChangeName={value => setExistingDraft(current => ({ ...current, name: value }))}
-                      onChangeDescription={value => setExistingDraft(current => ({ ...current, description: value }))}
-                      onChangeStages={nextStages => setExistingDraft(current => ({ ...current, stages: nextStages }))}
-                      onChangeDefaultStageAssignees={setDefaultStageAssignees}
-                      onError={onError}
-                    />
-
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-                      <button className="btn btn-default" onClick={() => { setExistingDraft(cloneTemplateDraft(currentTemplate)); setIsEditingExistingTemplate(false) }}>
-                        取消编辑
-                      </button>
-                      <button className="btn btn-primary" onClick={() => void handleSaveExistingTemplate()}>
-                        保存模板修改
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {flowMode === 'new' && (
-              <div style={{ marginBottom: 16 }}>
-                <PositionFlowLiteEditor
-                  mode="new"
-                  templateName={newDraft.name}
-                  templateDescription={newDraft.description}
-                  stages={newDraft.stages}
-                  defaultStageAssignees={defaultStageAssignees}
-                  availableStages={stages}
-                  isTemplateInUse={false}
-                  onChangeName={value => setNewDraft(current => ({ ...current, name: value }))}
-                  onChangeDescription={value => setNewDraft(current => ({ ...current, description: value }))}
-                  onChangeStages={nextStages => setNewDraft(current => ({ ...current, stages: nextStages }))}
-                  onChangeDefaultStageAssignees={setDefaultStageAssignees}
-                  onError={onError}
-                />
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-                  <button className="btn btn-primary" onClick={() => void persistNewTemplate()}>
-                    保存并使用该流程
-                  </button>
-                </div>
-              </div>
-            )}
+    <>
+      <div className="modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+        <div className="modal position-flow-config-modal" style={{ width: 960, maxWidth: 'calc(100vw - 48px)', maxHeight: '88vh', overflow: 'hidden', background: '#fff', borderRadius: 'var(--radius-lg)', boxShadow: '0 12px 40px rgba(0,0,0,0.16)', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-color-soft)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>{mode === 'create' ? '创建岗位' : '编辑岗位流程配置'}</div>
+            <button className="btn btn-link" style={{ fontSize: 18 }} onClick={onClose} disabled={submitting}>×</button>
           </div>
 
-          {showReadOnlyPreview && (
-            <div>
-              <div style={{ fontSize: 15, fontWeight: 500, marginBottom: 12 }}>流程预览 / 默认面试官配置</div>
-              <PositionFlowPreview
-                template={previewTemplate ?? null}
-                defaultStageAssignees={defaultStageAssignees}
-                onChange={setDefaultStageAssignees}
-              />
-            </div>
-          )}
-        </div>
+          <div className="position-flow-config-modal__body" style={{ padding: 20, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section className="position-flow-config-section">
+              <div className="position-flow-config-section__title">基础信息</div>
+              <div className="position-flow-config-grid position-flow-config-grid--basic">
+                <div className="form-item" style={{ marginBottom: 0 }}>
+                  <label className="form-label required">岗位名称</label>
+                  <input
+                    className="input"
+                    value={name}
+                    maxLength={50}
+                    onChange={event => setName(event.target.value)}
+                    disabled={mode === 'edit'}
+                  />
+                </div>
 
-        <div style={{ padding: '16px 24px', borderTop: '1px solid var(--border-color-soft)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button className="btn btn-default" onClick={onClose} disabled={submitting}>取消</button>
-          <button
-            className="btn btn-primary"
-            onClick={() => void handleSubmit()}
-            disabled={submitting || flowMode === 'new' || !currentTemplate || isEditingExistingTemplate}
-          >
-            {submitting ? '保存中...' : mode === 'create' ? '确定创建岗位' : '保存'}
-          </button>
+                <div className="form-item" style={{ marginBottom: 0 }}>
+                  <label className="form-label required">所属部门</label>
+                  <select
+                    className="select"
+                    value={department}
+                    onChange={event => setDepartment(event.target.value)}
+                    disabled={mode === 'edit'}
+                  >
+                    <option value="">请选择</option>
+                    {POSITION_DEPARTMENTS.map(item => (
+                      <option key={item} value={item}>{item}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-item" style={{ marginBottom: 0 }}>
+                  <label className="form-label required">招聘人数</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={headcount}
+                    onChange={event => setHeadcount(Number(event.target.value) || 1)}
+                    disabled={mode === 'edit'}
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section className="position-flow-config-section">
+              <div className="position-flow-config-section__title">流程模板</div>
+              <div className="position-flow-config-template-row">
+                <div className="form-item" style={{ marginBottom: 0, flex: 1 }}>
+                  <label className="form-label required">流程模板</label>
+                  <select className="select" value={selectedTemplateId} onChange={event => handleSelectTemplate(event.target.value)}>
+                    <option value="">请选择</option>
+                    {selectableTemplates.map(template => (
+                      <option key={template.id} value={template.id}>
+                        {template.name}
+                        {!template.enabled ? '（已停用）' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="position-flow-config-template-actions">
+                  <button className="btn btn-default" onClick={openCreateDrawer}>新建流程</button>
+                  <button className="btn btn-default" onClick={openEditDrawer} disabled={!selectedTemplateId}>编辑当前模板</button>
+                </div>
+              </div>
+            </section>
+
+            <section className="position-flow-config-section">
+              <div className="position-flow-config-section__title">按当前流程顺序展示环节列表</div>
+              {!currentTemplate ? (
+                <div className="empty" style={{ padding: 24 }}>
+                  <span>请选择流程模板后查看环节列表</span>
+                </div>
+              ) : (
+                <PositionFlowPreview
+                  template={currentTemplate}
+                  defaultStageAssignees={defaultStageAssignees}
+                  userLabelMap={userLabelMap}
+                  selectableUsers={selectableUsers.map(user => ({ value: user.id, label: user.name }))}
+                  onChangeStageAssignees={(templateStageId, assigneeIds) => {
+                    const stage = defaultAssigneeStages.find(item => item.templateStageId === templateStageId)
+                    if (!stage) return
+                    updateStageAssignees(stage, assigneeIds)
+                  }}
+                />
+              )}
+            </section>
+          </div>
+
+          <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border-color-soft)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button className="btn btn-default" onClick={onClose} disabled={submitting}>取消</button>
+            <button
+              className="btn btn-primary"
+              onClick={() => void handleSubmit()}
+              disabled={submitting || !currentTemplate || templateDrawerMode !== null}
+            >
+              {submitting ? '保存中...' : mode === 'create' ? '确定创建岗位' : '保存'}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+
+      {templateDrawerMode && (
+        <>
+          <div className="drawer-overlay" onClick={closeTemplateDrawer} />
+          <div className="drawer" style={{ width: '72vw', maxWidth: 1080, minWidth: 760, display: 'flex', flexDirection: 'column', padding: 0 }}>
+            <div className="drawer-header">
+              <span className="drawer-title">{templateDrawerMode === 'create' ? '新建流程' : '编辑当前模板'}</span>
+              <button className="btn btn-link" style={{ fontSize: 18 }} onClick={closeTemplateDrawer}>×</button>
+            </div>
+
+            <div className="drawer-body">
+              <PositionFlowLiteEditor
+                mode={templateDrawerMode === 'create' ? 'new' : 'existing'}
+                templateName={drawerDraft.name}
+                templateDescription={drawerDraft.description}
+                stages={drawerDraft.stages}
+                isTemplateInUse={templateDrawerMode === 'edit' ? ((drawerTemplate?.linkedJobCount ?? 0) > 0 && activeStageCounts.size > 0) : false}
+                linkedJobCount={templateDrawerMode === 'edit' ? (drawerTemplate?.linkedJobCount ?? 0) : 0}
+                activeStageCounts={templateDrawerMode === 'edit' ? activeStageCounts : new Map<string, number>()}
+                onChangeName={value => {
+                  if (templateDrawerMode === 'create') {
+                    setNewDraft(current => ({ ...current, name: value }))
+                    return
+                  }
+                  setEditDraft(current => ({ ...current, name: value }))
+                }}
+                onChangeDescription={value => {
+                  if (templateDrawerMode === 'create') {
+                    setNewDraft(current => ({ ...current, description: value }))
+                    return
+                  }
+                  setEditDraft(current => ({ ...current, description: value }))
+                }}
+                onChangeStages={nextStages => {
+                  if (templateDrawerMode === 'create') {
+                    setNewDraft(current => ({ ...current, stages: nextStages }))
+                    setDefaultStageAssignees(current => syncPositionDefaultStageAssignees(nextStages, current))
+                    return
+                  }
+                  setEditDraft(current => ({ ...current, stages: nextStages }))
+                  setDefaultStageAssignees(current => syncPositionDefaultStageAssignees(nextStages, current))
+                }}
+                onError={onError}
+              />
+            </div>
+
+            <div className="drawer-footer">
+              <button className="btn btn-default" onClick={closeTemplateDrawer}>取消</button>
+              <button
+                className="btn btn-primary"
+                onClick={() => void (templateDrawerMode === 'create' ? handleSaveNewTemplate() : handleSaveEditTemplate())}
+              >
+                {templateDrawerMode === 'create' ? '保存并使用该流程' : '保存模板修改'}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </>
   )
 }
 

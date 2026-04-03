@@ -1,6 +1,7 @@
 import { nowIso } from '../domain'
+import { buildPositionFlowStageConfigs } from '../positionFlowConfig'
 import { mockStore } from '../store'
-import type { Position } from '../../typings/position'
+import type { Position, PositionFlowConfigUpdatePayload } from '../../typings/position'
 
 const delay = (ms = 200) => new Promise(r => setTimeout(r, ms))
 
@@ -28,13 +29,32 @@ export const positionApi = {
     const positions = mockStore.getPositions()
     const now = nowIso()
     const currentUser = mockStore.getCurrentUser()
+    const nextId = `pos-${Date.now()}`
+    const ownerIds = data.ownerIds ?? (currentUser ? [currentUser.id] : [])
+    const collaboratorIds = data.collaboratorIds ?? []
     const newPos: Position = {
       ...data,
-      defaultStageAssignees: data.defaultStageAssignees ?? [],
-      id: `pos-${Date.now()}`,
+      id: nextId,
       createdBy: currentUser?.id ?? 'unknown',
-      ownerIds: data.ownerIds ?? (currentUser ? [currentUser.id] : []),
-      collaboratorIds: data.collaboratorIds ?? [],
+      ownerIds,
+      collaboratorIds,
+      flowConfig: data.flowConfig ?? {
+        id: `${nextId}-flow-config`,
+        positionId: nextId,
+        templateId: data.processTemplateId,
+        baseConfig: {
+          ownerId: ownerIds[0],
+          coordinatorIds: collaboratorIds,
+          remark: '',
+        },
+        notifyConfig: {},
+        integrationConfig: {},
+        stageConfigs: buildPositionFlowStageConfigs(
+          mockStore.getTemplates().find(template => template.id === data.processTemplateId)?.stages ?? [],
+          data.defaultStageAssignees ?? [],
+        ),
+      },
+      defaultStageAssignees: data.defaultStageAssignees ?? [],
       createdAt: now,
       updatedAt: now,
     }
@@ -43,17 +63,32 @@ export const positionApi = {
     return newPos
   },
 
-  updateFlowConfig: async (id: string, data: Pick<Position, 'processTemplateId' | 'processTemplateName' | 'defaultStageAssignees'>): Promise<Position> => {
+  updateFlowConfig: async (id: string, data: PositionFlowConfigUpdatePayload): Promise<Position> => {
     await delay()
     const positions = mockStore.getPositions()
     const index = positions.findIndex(position => position.id === id)
     if (index === -1) throw new Error('岗位不存在')
 
+    const currentTemplate = mockStore.getTemplates().find(template => template.id === data.processTemplateId)
+    const nextStageConfigs = data.flowConfig?.stageConfigs
+      ?? buildPositionFlowStageConfigs(
+        currentTemplate?.stages ?? [],
+        data.defaultStageAssignees ?? positions[index].defaultStageAssignees ?? [],
+      )
+
     positions[index] = {
       ...positions[index],
       processTemplateId: data.processTemplateId,
       processTemplateName: data.processTemplateName,
-      defaultStageAssignees: data.defaultStageAssignees,
+      ownerIds: data.ownerIds ?? positions[index].ownerIds,
+      flowConfig: {
+        ...positions[index].flowConfig,
+        ...data.flowConfig,
+        positionId: id,
+        templateId: data.processTemplateId,
+        stageConfigs: nextStageConfigs,
+      },
+      defaultStageAssignees: data.defaultStageAssignees ?? positions[index].defaultStageAssignees,
       updatedAt: nowIso(),
     }
 

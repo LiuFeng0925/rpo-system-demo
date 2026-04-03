@@ -1,9 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import MultiSelectDropdown from '../MultiSelectDropdown'
-import { mockStore } from '../../mock/store'
-import { createStageInTemplate, getTemplateStageOccurrenceLabel } from '../../mock/templateStage'
-import type { PositionStageDefaultAssignee } from '../../typings/position'
-import type { Stage } from '../../typings/stage'
+import React, { useEffect, useRef, useState } from 'react'
+import { GripVertical, Plus } from 'lucide-react'
+import {
+  DISPLAY_FIELD_LABELS,
+  OPERATION_LABELS,
+  STAGE_TYPE_LABELS,
+  TYPE_DEFAULTS,
+} from '../Settings/stageMeta'
+import {
+  buildTemplateStageDraft,
+  changeTemplateStageType,
+  getTemplateStageOccurrenceLabel,
+} from '../../mock/templateStage'
+import type { StageType } from '../../typings/stage'
 import type { StageInTemplate } from '../../typings/template'
 
 interface Props {
@@ -11,57 +19,49 @@ interface Props {
   templateName: string
   templateDescription: string
   stages: StageInTemplate[]
-  defaultStageAssignees: PositionStageDefaultAssignee[]
-  availableStages: Stage[]
   isTemplateInUse: boolean
   linkedJobCount?: number
   activeStageCounts?: Map<string, number>
   onChangeName: (value: string) => void
   onChangeDescription: (value: string) => void
   onChangeStages: (stages: StageInTemplate[]) => void
-  onChangeDefaultStageAssignees: (configs: PositionStageDefaultAssignee[]) => void
   onError: (message: string) => void
 }
 
 const normalizeSequence = (stages: StageInTemplate[]) => stages.map((stage, index) => ({ ...stage, order: index + 1 }))
+const AVAILABLE_STAGE_TYPES = (Object.keys(STAGE_TYPE_LABELS) as StageType[]).filter(type => type !== 'lead')
 
-const isAssignableStage = (
-  stage: StageInTemplate,
-): stage is StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] } => (
-  stage.stageType === 'Screening' || stage.stageType === 'Interview'
-)
-
-const buildStageAssigneeConfig = (
-  stage: StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] },
-  configs: PositionStageDefaultAssignee[],
-): PositionStageDefaultAssignee => (
-  configs.find(item => item.templateStageId === stage.templateStageId) ?? {
-    templateStageId: stage.templateStageId,
-    stageId: stage.stageId,
-    stageName: stage.stageName,
-    stageType: stage.stageType,
-    assigneeIds: [],
-  }
-)
+const summarize = (values: string[], labels: Record<string, string>) => {
+  if (values.length === 0) return '-'
+  return values.map(value => labels[value] ?? value).join('、')
+}
 
 const PositionFlowLiteEditor: React.FC<Props> = ({
   mode,
   templateName,
   templateDescription,
   stages,
-  defaultStageAssignees,
-  availableStages,
   isTemplateInUse,
   linkedJobCount = 0,
   activeStageCounts = new Map<string, number>(),
   onChangeName,
   onChangeDescription,
   onChangeStages,
-  onChangeDefaultStageAssignees,
   onError,
 }) => {
   const [draggedTemplateStageId, setDraggedTemplateStageId] = useState<string | null>(null)
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null)
+  const stageInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
+  const [pendingFocusStageId, setPendingFocusStageId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!pendingFocusStageId) return
+    const frame = window.requestAnimationFrame(() => {
+      stageInputRefs.current[pendingFocusStageId]?.focus()
+      setPendingFocusStageId(null)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [pendingFocusStageId, stages])
 
   useEffect(() => {
     if (dropTargetIndex === null) return
@@ -71,27 +71,25 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
     })
   }, [dropTargetIndex, stages.length])
 
-  const stageLibrary = useMemo(
-    () => availableStages.filter(stage => stage.enabled && stage.type !== 'Lead'),
-    [availableStages],
-  )
+  const addStage = () => {
+    const nextStage = buildTemplateStageDraft(stages.length)
+    onChangeStages(normalizeSequence([...stages, nextStage]))
+    setPendingFocusStageId(nextStage.templateStageId)
+  }
 
-  const selectableUsers = useMemo(
-    () => mockStore.getUsers().filter(user => user.status === 'active'),
-    [],
-  )
-  const allUsers = useMemo(
-    () => mockStore.getUsers(),
-    [],
-  )
-  const selectableUserIds = useMemo(
-    () => new Set(selectableUsers.map(user => user.id)),
-    [selectableUsers],
-  )
+  const updateStageName = (templateStageId: string, stageName: string) => {
+    onChangeStages(stages.map(stage => (
+      stage.templateStageId === templateStageId
+        ? { ...stage, stageName }
+        : stage
+    )))
+  }
 
-  const addStage = (stage: Stage) => {
-    const next = [...stages, createStageInTemplate(stage, 0)]
-    onChangeStages(normalizeSequence(next))
+  const updateStageType = (templateStageId: string, stageType: StageType) => {
+    onChangeStages(stages.map(stage => {
+      if (stage.templateStageId !== templateStageId || stage.isSystemStart) return stage
+      return changeTemplateStageType(stage, stageType)
+    }))
   }
 
   const reorderStage = (sourceIndex: number, targetIndex: number) => {
@@ -121,28 +119,11 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
     onChangeStages(normalizeSequence(stages.filter((_, itemIndex) => itemIndex !== index)))
   }
 
-  const updateStageAssignees = (
-    stage: StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] },
-    assigneeIds: string[],
-  ) => {
-    const nextConfigs = defaultStageAssignees.filter(item => item.templateStageId !== stage.templateStageId)
-    onChangeDefaultStageAssignees([
-      ...nextConfigs,
-      {
-        templateStageId: stage.templateStageId,
-        stageId: stage.stageId,
-        stageName: stage.stageName,
-        stageType: stage.stageType,
-        assigneeIds,
-      },
-    ])
-  }
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {linkedJobCount > 0 && (
         <div style={{ background: '#fef9e7', border: '1px solid #f6c90e', borderRadius: 8, padding: '10px 16px', fontSize: 13, color: '#b45309' }}>
-          ⚠️ 该模板已被 {linkedJobCount} 个职位使用，修改后会影响这些职位后续未走过的环节，请谨慎操作。
+          该模板已被 {linkedJobCount} 个职位使用，修改后会影响这些职位后续未走过的环节，请谨慎操作。
         </div>
       )}
 
@@ -175,38 +156,17 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
         />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 16 }}>
-        <div>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
-            可添加环节
-          </div>
-          <div style={{ border: '1px solid var(--border-color)', borderRadius: 8, background: '#fff', padding: 8 }}>
-            {stageLibrary.map(stage => (
-              <button
-                key={stage.id}
-                className="btn btn-default"
-                style={{ width: '100%', justifyContent: 'space-between', marginBottom: 8 }}
-                onClick={() => addStage(stage)}
-              >
-                <span>{stage.name}</span>
-                <span>+</span>
-              </button>
-            ))}
-            {stageLibrary.length === 0 && (
-              <div className="empty" style={{ padding: 24 }}>
-                <span>暂无可用环节</span>
-              </div>
-            )}
-          </div>
+      <div>
+        <div style={{ marginBottom: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
+          直接按卡片维护流程结构。
         </div>
 
-        <div>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
-            环节顺序（支持拖拽调整；筛选/面试环节可直接配置默认面试官）
-          </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {stages.map((stage, index) => {
+            const defaultFieldText = summarize(TYPE_DEFAULTS[stage.stageType]?.displayFields ?? [], DISPLAY_FIELD_LABELS)
+            const defaultOperationText = summarize(TYPE_DEFAULTS[stage.stageType]?.operations ?? [], OPERATION_LABELS)
 
-          <div style={{ border: '1px solid var(--border-color)', borderRadius: 8, background: '#fff', padding: 12 }}>
-            {stages.map((stage, index) => (
+            return (
               <React.Fragment key={stage.templateStageId}>
                 {index > 0 && (
                   <div
@@ -224,17 +184,16 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
                       setDraggedTemplateStageId(null)
                       setDropTargetIndex(null)
                     }}
+                    className="template-stage-drop-zone"
                     style={{
-                      height: 18,
-                      marginBottom: 8,
-                      borderRadius: 6,
-                      border: `1px dashed ${dropTargetIndex === index ? 'var(--primary-color)' : 'transparent'}`,
-                      background: dropTargetIndex === index ? 'var(--primary-selected-bg)' : 'transparent',
+                      borderColor: dropTargetIndex === index ? 'var(--primary-color)' : 'transparent',
+                      background: dropTargetIndex === index ? 'var(--primary-bg-light)' : 'transparent',
                     }}
                   />
                 )}
 
                 <div
+                  className="template-stage-card"
                   draggable={index !== 0 && !isTemplateInUse}
                   onDragStart={() => {
                     setDraggedTemplateStageId(stage.templateStageId)
@@ -245,105 +204,115 @@ const PositionFlowLiteEditor: React.FC<Props> = ({
                     setDropTargetIndex(null)
                   }}
                   style={{
-                    border: '1px solid var(--border-color)',
-                    borderRadius: 8,
-                    padding: '12px 14px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 12,
-                    marginBottom: 8,
-                    background: '#fff',
-                    cursor: index === 0 ? 'default' : isTemplateInUse ? 'not-allowed' : 'grab',
                     opacity: draggedTemplateStageId === stage.templateStageId ? 0.6 : 1,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ color: 'var(--text-tertiary)' }}>{index === 0 ? '' : '≡'}</span>
-                        <span>{index + 1}. {getTemplateStageOccurrenceLabel(stages, stage.templateStageId)}</span>
-                        {index === 0 && <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>固定</span>}
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>{stage.stageType}</div>
+                  <div className={`template-stage-card__handle${index === 0 ? ' is-fixed' : ''}`}>
+                    <div className="template-stage-card__handle-icon">
+                      {index === 0 ? <span style={{ fontSize: 12, fontWeight: 600 }}>1</span> : <GripVertical size={18} />}
                     </div>
-
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      {(activeStageCounts.get(stage.templateStageId) ?? 0) > 0 && (
-                        <span className="tag tag-warning">在途申请 {activeStageCounts.get(stage.templateStageId)}</span>
-                      )}
-                      <button className="btn btn-default" disabled={index === 0} onClick={() => removeStage(index)}>删</button>
+                    <div className="template-stage-card__handle-text">
+                      <span className="template-stage-card__title">{getTemplateStageOccurrenceLabel(stages, stage.templateStageId)}</span>
+                      <span className="template-stage-card__status">{index === 0 ? '固定起始环节' : isTemplateInUse ? '当前不可拖拽' : '拖拽排序'}</span>
                     </div>
                   </div>
 
-                  {isAssignableStage(stage) && (
-                    <div>
-                      {(() => {
-                        const config = buildStageAssigneeConfig(stage, defaultStageAssignees)
-                        const invalidAssigneeIds = config.assigneeIds.filter(assigneeId => !selectableUserIds.has(assigneeId))
+                  <div className="template-stage-card__content">
+                    <div className="template-stage-card__top-row">
+                      <div className="template-stage-card__body">
+                        <div className="template-stage-card__field">
+                          <input
+                            ref={element => {
+                              stageInputRefs.current[stage.templateStageId] = element
+                            }}
+                            className="input"
+                            value={stage.stageName}
+                            onChange={event => updateStageName(stage.templateStageId, event.target.value)}
+                            placeholder="请输入环节名称"
+                            disabled={index === 0}
+                            maxLength={20}
+                          />
+                        </div>
 
-                        return (
-                          <>
-                            <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                              {stage.stageType === 'Screening' ? '默认筛选人' : '默认面试官'}
-                            </div>
-                            <MultiSelectDropdown
-                              options={selectableUsers.map(user => ({ value: user.id, label: user.name }))}
-                              selectedValues={config.assigneeIds}
-                              onChange={nextAssigneeIds => updateStageAssignees(stage, nextAssigneeIds)}
-                              placeholder={stage.stageType === 'Screening' ? '请选择默认筛选人' : '请选择默认面试官'}
-                            />
+                        <div className="template-stage-card__field template-stage-card__field--type">
+                          <select
+                            className="select"
+                            value={stage.stageType}
+                            onChange={event => updateStageType(stage.templateStageId, event.target.value as StageType)}
+                            disabled={index === 0}
+                          >
+                            {AVAILABLE_STAGE_TYPES.map(type => (
+                              <option key={type} value={type}>{STAGE_TYPE_LABELS[type]}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
 
-                            {invalidAssigneeIds.length > 0 && (
-                              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-error)' }}>
-                                已失效默认人员：
-                                {invalidAssigneeIds.map(assigneeId => (
-                                  <span key={assigneeId} style={{ marginLeft: 6 }}>
-                                    {allUsers.find(user => user.id === assigneeId)?.name ?? assigneeId}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </>
-                        )
-                      })()}
+                      {!stage.isSystemStart && (
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          {(activeStageCounts.get(stage.templateStageId) ?? 0) > 0 && (
+                            <span className="tag tag-warning">在途申请 {activeStageCounts.get(stage.templateStageId)}</span>
+                          )}
+                          <button className="btn btn-link template-stage-card__delete" style={{ color: 'var(--color-error)' }} onClick={() => removeStage(index)}>
+                            删除
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
+
+                    <div className="template-stage-card__meta">
+                      <div className="template-stage-card__meta-row">
+                        <span className="template-stage-card__meta-label">字段</span>
+                        <span title={defaultFieldText}>{defaultFieldText}</span>
+                      </div>
+                      <div className="template-stage-card__meta-row">
+                        <span className="template-stage-card__meta-label">操作口径</span>
+                        <span title={defaultOperationText}>{defaultOperationText}</span>
+                      </div>
+                      {stage.isSystemStart && (
+                        <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                          固定第一张“线索”卡片不可删、不可移、不可改类型。
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </React.Fragment>
-            ))}
+            )
+          })}
 
-            {stages.length > 1 && (
-              <div
-                onDragOver={event => {
-                  if (isTemplateInUse) return
-                  event.preventDefault()
-                  setDropTargetIndex(stages.length)
-                }}
-                onDragLeave={() => {
-                  if (dropTargetIndex === stages.length) setDropTargetIndex(null)
-                }}
-                onDrop={() => {
-                  const sourceIndex = stages.findIndex(item => item.templateStageId === draggedTemplateStageId)
-                  if (sourceIndex >= 0) reorderStage(sourceIndex, stages.length)
-                  setDraggedTemplateStageId(null)
-                  setDropTargetIndex(null)
-                }}
-                style={{
-                  height: 18,
-                  marginTop: 4,
-                  borderRadius: 6,
-                  border: `1px dashed ${dropTargetIndex === stages.length ? 'var(--primary-color)' : 'transparent'}`,
-                  background: dropTargetIndex === stages.length ? 'var(--primary-selected-bg)' : 'transparent',
-                }}
-              />
-            )}
+          {stages.length > 1 && (
+            <div
+              onDragOver={event => {
+                if (isTemplateInUse) return
+                event.preventDefault()
+                setDropTargetIndex(stages.length)
+              }}
+              onDragLeave={() => {
+                if (dropTargetIndex === stages.length) setDropTargetIndex(null)
+              }}
+              onDrop={() => {
+                const sourceIndex = stages.findIndex(item => item.templateStageId === draggedTemplateStageId)
+                if (sourceIndex >= 0) reorderStage(sourceIndex, stages.length)
+                setDraggedTemplateStageId(null)
+                setDropTargetIndex(null)
+              }}
+              className="template-stage-drop-zone"
+              style={{
+                borderColor: dropTargetIndex === stages.length ? 'var(--primary-color)' : 'transparent',
+                background: dropTargetIndex === stages.length ? 'var(--primary-bg-light)' : 'transparent',
+              }}
+            />
+          )}
 
-            {stages.length === 0 && (
-              <div className="empty" style={{ padding: 24 }}>
-                <span>请先从左侧添加环节</span>
-              </div>
-            )}
-          </div>
+          <button
+            className="btn btn-primary"
+            style={{ alignSelf: 'flex-start' }}
+            onClick={() => addStage()}
+          >
+            <Plus size={16} />
+            + 添加环节
+          </button>
         </div>
       </div>
     </div>

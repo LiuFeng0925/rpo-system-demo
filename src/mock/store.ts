@@ -11,7 +11,7 @@ import { tasks as defaultTasks } from './data/tasks'
 import { users as defaultUsers } from './data/users'
 import { positions as defaultPositions } from './data/positions'
 import { ASSESSMENT_DISPLAY_FIELDS, buildAssessmentReportUrl, getCurrentStageRecord, normalizeAssessmentDisplayFields } from './domain'
-import { backfillTemplateStageIdsByStageSequence, normalizeTemplateStages } from './templateStage'
+import { backfillTemplateStageIdsByStageSequence, normalizeTemplateStages, toStageType } from './templateStage'
 import type { Stage } from '../typings/stage'
 import type { ProcessTemplate } from '../typings/template'
 import type { InterviewRound } from '../typings/interviewRound'
@@ -37,15 +37,15 @@ const EXAM_STAGE_DEFAULT_NAMES = new Set(['笔试', '笔试/测评'])
 const EXAM_STAGE_DEFAULT_DESCRIPTION = '候选人参与笔试或 AI 面试的考评阶段'
 const CURRENT_FIXED_DISPLAY_FIELDS = ['candidateName', 'phone', 'applyTime', 'education', 'gender', 'age']
 const LEGACY_FIXED_DISPLAY_FIELDS = ['candidateName', 'gender', 'age', 'school', 'education', 'major']
-const TYPE_SPECIFIC_DISPLAY_FIELDS: Record<Exclude<Stage['type'], 'Custom'>, string[]> = {
-  Lead: [],
-  IntentCommunication: ['outreachStatus', 'outreachInitiatedAt', 'intentResult'],
-  Screening: ['screener', 'screeningTime', 'screeningResult'],
-  Exam: [...ASSESSMENT_DISPLAY_FIELDS],
-  Interview: ['interviewRound', 'interviewer', 'interviewTime', 'interviewResult'],
-  Offer: ['offerSentTime', 'offerSentStatus', 'offerAcceptStatus', 'offerSender'],
-  Onboarding: ['onboardingTime', 'onboardingStatus'],
-  Probation: ['probationEndTime', 'probationStatus'],
+const TYPE_SPECIFIC_DISPLAY_FIELDS: Record<'lead' | 'intent_communication' | 'screening' | 'assessment' | 'interview' | 'offer' | 'onboarding' | 'probation', string[]> = {
+  lead: [],
+  intent_communication: ['outreachStatus', 'outreachInitiatedAt', 'intentResult'],
+  screening: ['screener', 'screeningTime', 'screeningResult'],
+  assessment: [...ASSESSMENT_DISPLAY_FIELDS],
+  interview: ['interviewRound', 'interviewer', 'interviewTime', 'interviewResult'],
+  offer: ['offerSentTime', 'offerSentStatus', 'offerAcceptStatus', 'offerSender'],
+  onboarding: ['onboardingTime', 'onboardingStatus'],
+  probation: ['probationEndTime', 'probationStatus'],
 }
 
 const normalizeAssessmentCopy = (value?: string | null): string | null | undefined => {
@@ -66,15 +66,16 @@ const hasSameMembers = (left: string[], right: string[]): boolean => (
 )
 
 const normalizeStageDisplayFields = (
-  stageType: Stage['type'],
+  stageTypeValue: Stage['type'],
   fields: string[],
   isSystem: boolean,
 ): string[] => {
-  const normalized = stageType === 'Exam'
+  const stageType = toStageType(stageTypeValue)
+  const normalized = stageType === 'assessment'
     ? normalizeAssessmentDisplayFields(fields)
     : dedupeFields(fields)
 
-  if (!isSystem || stageType === 'Custom') return normalized
+  if (!isSystem) return normalized
 
   const typeSpecificFields = TYPE_SPECIFIC_DISPLAY_FIELDS[stageType]
   const legacyDefaultFields = [...LEGACY_FIXED_DISPLAY_FIELDS, ...typeSpecificFields]
@@ -86,11 +87,13 @@ const normalizeStageDisplayFields = (
 }
 
 const normalizeStage = (stage: Stage): Stage => {
-  const nextDisplayFields = normalizeStageDisplayFields(stage.type, stage.displayFields, stage.isSystem)
+  const normalizedType = toStageType(stage.type)
+  const nextDisplayFields = normalizeStageDisplayFields(normalizedType, stage.displayFields, stage.isSystem)
 
-  if (stage.type !== 'Exam') {
+  if (normalizedType !== 'assessment') {
     return {
       ...stage,
+      type: normalizedType,
       displayFields: nextDisplayFields,
     }
   }
@@ -102,6 +105,7 @@ const normalizeStage = (stage: Stage): Stage => {
 
   return {
     ...stage,
+    type: normalizedType,
     name: nextName,
     description: nextDescription,
     displayFields: nextDisplayFields,
@@ -117,26 +121,83 @@ const normalizeTemplate = (template: ProcessTemplate): ProcessTemplate => ({
   linkedJobCount: template.linkedJobCount ?? 0,
   stages: normalizeTemplateStages(template.stages.map(stage => ({
     ...stage,
-    stageName: stage.stageType === 'Exam' && EXAM_STAGE_DEFAULT_NAMES.has(stage.stageName) ? '考评' : stage.stageName,
+    templateId: stage.templateId || template.id,
+    stageType: toStageType(stage.stageType),
+    stageName: toStageType(stage.stageType) === 'assessment' && EXAM_STAGE_DEFAULT_NAMES.has(stage.stageName) ? '考评' : stage.stageName,
     displayFields: normalizeStageDisplayFields(stage.stageType, stage.displayFields, template.isSystem ?? false),
-  }))),
+  })), template.id),
 })
 
-const normalizePosition = (position: Position): Position => ({
-  ...position,
-  businessLine: position.businessLine ?? `${position.department}业务线`,
-  defaultStageAssignees: Array.isArray(position.defaultStageAssignees)
+const normalizePosition = (position: Position): Position => {
+  const legacyDefaultStageAssignees = Array.isArray(position.defaultStageAssignees)
     ? position.defaultStageAssignees
-      .filter(item => item && (item.stageType === 'Screening' || item.stageType === 'Interview'))
-      .map(item => ({
-        ...item,
-        assigneeIds: Array.isArray(item.assigneeIds) ? Array.from(new Set(item.assigneeIds.filter(Boolean))) : [],
-      }))
-    : [],
-  ownerIds: Array.isArray(position.ownerIds) ? position.ownerIds : [],
-  collaboratorIds: Array.isArray(position.collaboratorIds) ? position.collaboratorIds : [],
-  status: position.status ?? 'open',
-})
+        .filter(item => item && (item.stageType === 'screening' || item.stageType === 'interview' || item.stageType === 'Screening' || item.stageType === 'Interview'))
+        .map(item => ({
+          ...item,
+          stageType: item.stageType === 'Screening'
+            ? 'screening'
+            : item.stageType === 'Interview'
+              ? 'interview'
+              : item.stageType,
+          assigneeIds: Array.isArray(item.assigneeIds) ? Array.from(new Set(item.assigneeIds.filter(Boolean))) : [],
+        }))
+    : []
+
+  const legacyStageConfigs = legacyDefaultStageAssignees.map(item => (
+    item.stageType === 'screening'
+      ? {
+          templateStageId: item.templateStageId,
+          defaultScreenerIds: item.assigneeIds,
+        }
+      : {
+          templateStageId: item.templateStageId,
+          defaultInterviewerIds: item.assigneeIds,
+        }
+  ))
+
+  const flowConfig = position.flowConfig ?? {
+    id: `${position.id}-flow-config`,
+    positionId: position.id,
+    templateId: position.processTemplateId,
+    baseConfig: {
+      ownerId: position.ownerIds?.[0],
+      coordinatorIds: position.collaboratorIds ?? [],
+      remark: '',
+    },
+    notifyConfig: {},
+    integrationConfig: {},
+    stageConfigs: legacyStageConfigs,
+  }
+
+  return {
+    ...position,
+    businessLine: position.businessLine ?? `${position.department}业务线`,
+    flowConfig: {
+      ...flowConfig,
+      id: flowConfig.id || `${position.id}-flow-config`,
+      positionId: position.id,
+      templateId: flowConfig.templateId || position.processTemplateId,
+      baseConfig: {
+        ownerId: flowConfig.baseConfig?.ownerId ?? position.ownerIds?.[0],
+        coordinatorIds: Array.isArray(flowConfig.baseConfig?.coordinatorIds) ? flowConfig.baseConfig.coordinatorIds : (position.collaboratorIds ?? []),
+        remark: flowConfig.baseConfig?.remark ?? '',
+      },
+      notifyConfig: flowConfig.notifyConfig ?? {},
+      integrationConfig: flowConfig.integrationConfig ?? {},
+      stageConfigs: Array.isArray(flowConfig.stageConfigs) && flowConfig.stageConfigs.length > 0
+        ? flowConfig.stageConfigs.map(item => ({
+            ...item,
+            defaultScreenerIds: Array.isArray(item.defaultScreenerIds) ? Array.from(new Set(item.defaultScreenerIds.filter(Boolean))) : undefined,
+            defaultInterviewerIds: Array.isArray(item.defaultInterviewerIds) ? Array.from(new Set(item.defaultInterviewerIds.filter(Boolean))) : undefined,
+          }))
+        : legacyStageConfigs,
+    },
+    defaultStageAssignees: legacyDefaultStageAssignees,
+    ownerIds: Array.isArray(position.ownerIds) ? position.ownerIds : [],
+    collaboratorIds: Array.isArray(position.collaboratorIds) ? position.collaboratorIds : [],
+    status: position.status ?? 'open',
+  }
+}
 
 const normalizeUser = (user: User): User => ({
   ...user,
@@ -216,7 +277,7 @@ const normalizeApplication = (application: Application, templates: ProcessTempla
   const normalizedStageRecords = stageRecords.map((record, index) => {
     const templateStageId = record.templateStageId || backfilledStageRecordIds[index]
 
-    if (record.stageType !== 'Exam' || !EXAM_STAGE_DEFAULT_NAMES.has(record.stageName)) {
+    if (record.stageType !== 'assessment' || !EXAM_STAGE_DEFAULT_NAMES.has(record.stageName)) {
       return {
         ...record,
         templateStageId,
@@ -241,7 +302,7 @@ const normalizeApplication = (application: Application, templates: ProcessTempla
       stageId: application.currentStageId,
       templateStageId: application.currentTemplateStageId,
     }])[0]
-  const shouldHydrateIntentDefaults = currentStageRecord?.stageType === 'IntentCommunication'
+  const shouldHydrateIntentDefaults = currentStageRecord?.stageType === 'intent_communication'
     && (!application.outreachStatus || !application.outreachInitiatedAt || !application.intentResult)
 
   return {

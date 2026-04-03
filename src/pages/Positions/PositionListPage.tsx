@@ -43,6 +43,24 @@ const PositionListPage: React.FC = () => {
         headcount: payload.headcount,
         processTemplateId: payload.processTemplateId,
         processTemplateName: payload.processTemplateName,
+        ownerIds: payload.ownerIds,
+        flowConfig: {
+          id: `draft-${Date.now()}-flow-config`,
+          positionId: 'draft-position',
+          templateId: payload.processTemplateId,
+          baseConfig: {
+            ownerId: payload.ownerIds[0],
+            coordinatorIds: [],
+            remark: '',
+          },
+          notifyConfig: {
+            enableStageReminder: payload.notificationsEnabled,
+            enableTaskNotification: payload.notificationsEnabled,
+            enableSystemMessage: payload.notificationsEnabled,
+          },
+          integrationConfig: {},
+          stageConfigs: payload.stageConfigs,
+        },
         defaultStageAssignees: payload.defaultStageAssignees,
         status: 'open',
       })

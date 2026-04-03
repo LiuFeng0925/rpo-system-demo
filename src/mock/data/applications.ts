@@ -12,14 +12,14 @@ import type {
 } from '../../typings/application'
 
 const stageMeta = {
-  'stage-1': { name: '线索', type: 'Lead' as const },
-  'stage-intent': { name: '意向沟通', type: 'IntentCommunication' as const },
-  'stage-2': { name: '筛选', type: 'Screening' as const },
-  'stage-3': { name: '考评', type: 'Exam' as const },
-  'stage-4': { name: '面试', type: 'Interview' as const },
-  'stage-5': { name: 'Offer', type: 'Offer' as const },
-  'stage-6': { name: '入职', type: 'Onboarding' as const },
-  'stage-7': { name: '转正/过保', type: 'Probation' as const },
+  'stage-1': { name: '线索', type: 'lead' as const },
+  'stage-intent': { name: '意向沟通', type: 'intent_communication' as const },
+  'stage-2': { name: '筛选', type: 'screening' as const },
+  'stage-3': { name: '考评', type: 'assessment' as const },
+  'stage-4': { name: '面试', type: 'interview' as const },
+  'stage-5': { name: 'Offer', type: 'offer' as const },
+  'stage-6': { name: '入职', type: 'onboarding' as const },
+  'stage-7': { name: '转正/过保', type: 'probation' as const },
 }
 
 const templateStageMeta: Partial<Record<keyof typeof stageMeta, string>> = {

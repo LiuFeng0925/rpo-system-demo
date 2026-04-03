@@ -196,6 +196,9 @@ const ProcessTemplateListPage: React.FC = () => {
                       <div style={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {flowText}
                       </div>
+                      <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-tertiary)' }}>
+                        结构由模板环节直接定义
+                      </div>
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>{template.stages.length}</td>
                     <td>

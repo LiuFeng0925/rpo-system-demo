@@ -31,8 +31,8 @@ const navGroups: NavGroup[] = [
   {
     label: '系统设置',
     items: [
-      { label: '环节设置', path: '/settings/stages', roles: ['admin'] },
-      { label: '流程模板', path: '/settings/process-templates', roles: ['admin'] },
+      { label: '环节类型说明', path: '/settings/stages', roles: ['admin'] },
+      { label: '流程模板管理', path: '/settings/process-templates', roles: ['admin'] },
       { label: '面试轮次设置', path: '/settings/interview-rounds', roles: ['admin'] },
       { label: '面试评价表', path: '/settings/interview-evaluation-forms', roles: ['admin'] },
       { label: '账号管理', path: '/settings/accounts', roles: ['admin'] },

@@ -1,20 +1,22 @@
 import type { StageType } from './stage'
 
-export interface StageInTemplate {
+export interface TemplateStage {
   templateStageId: string
-  stageId: string
-  stageName: string
+  templateId: string
   stageType: StageType
+  stageName: string
   order: number
+  isSystemStart: boolean
   displayFields: string[]
   operations: string[]
+  stageId?: string
 }
 
 export interface ProcessTemplate {
   id: string
   name: string
   description: string
-  stages: StageInTemplate[]
+  stages: TemplateStage[]
   linkedJobCount: number
   enabled: boolean
   isSystem: boolean
@@ -22,3 +24,5 @@ export interface ProcessTemplate {
   createdAt: string
   updatedAt: string
 }
+
+export type StageInTemplate = TemplateStage

@@ -1,62 +1,25 @@
 import React from 'react'
 import MultiSelectDropdown from '../MultiSelectDropdown'
-import { mockStore } from '../../mock/store'
-import { getTemplateStageOccurrenceLabel } from '../../mock/templateStage'
+import { STAGE_TYPE_LABELS } from '../Settings/stageMeta'
+import { getTemplateStageOccurrenceLabel, toStageType } from '../../mock/templateStage'
 import type { PositionStageDefaultAssignee } from '../../typings/position'
-import type { ProcessTemplate, StageInTemplate } from '../../typings/template'
+import type { ProcessTemplate } from '../../typings/template'
 
 interface Props {
   template: ProcessTemplate | null
-  defaultStageAssignees: PositionStageDefaultAssignee[]
-  onChange: (next: PositionStageDefaultAssignee[]) => void
+  defaultStageAssignees?: PositionStageDefaultAssignee[]
+  userLabelMap?: Record<string, string>
+  selectableUsers?: Array<{ value: string; label: string }>
+  onChangeStageAssignees?: (templateStageId: string, assigneeIds: string[]) => void
 }
-
-const isAssignableStage = (
-  stage: StageInTemplate,
-): stage is StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] } => (
-  stage.stageType === 'Screening' || stage.stageType === 'Interview'
-)
-
-const buildStageConfig = (
-  stage: StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] },
-  configs: PositionStageDefaultAssignee[],
-): PositionStageDefaultAssignee => (
-  configs.find(item => item.templateStageId === stage.templateStageId) ?? {
-    templateStageId: stage.templateStageId,
-    stageId: stage.stageId,
-    stageName: stage.stageName,
-    stageType: stage.stageType,
-    assigneeIds: [],
-  }
-)
 
 const PositionFlowPreview: React.FC<Props> = ({
   template,
-  defaultStageAssignees,
-  onChange,
+  defaultStageAssignees = [],
+  userLabelMap = {},
+  selectableUsers = [],
+  onChangeStageAssignees,
 }) => {
-  const allUsers = mockStore.getUsers()
-  const selectableUsers = allUsers.filter(user => user.status === 'active')
-  const selectableUserIds = new Set(selectableUsers.map(user => user.id))
-
-  const updateStageAssignees = (
-    stage: StageInTemplate & { stageType: PositionStageDefaultAssignee['stageType'] },
-    assigneeIds: string[],
-  ) => {
-    const nextConfigs = defaultStageAssignees.filter(item => item.templateStageId !== stage.templateStageId)
-
-    onChange([
-      ...nextConfigs,
-      {
-        templateStageId: stage.templateStageId,
-        stageId: stage.stageId,
-        stageName: stage.stageName,
-        stageType: stage.stageType,
-        assigneeIds,
-      },
-    ])
-  }
-
   if (!template) {
     return (
       <div className="empty" style={{ padding: 24 }}>
@@ -66,81 +29,50 @@ const PositionFlowPreview: React.FC<Props> = ({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-        仅在筛选/面试环节配置默认人员；这里的选择只作为申请侧弹窗的默认预选值，HR 后续仍可修改。
-      </div>
-
+    <div className="position-flow-preview-list">
       {template.stages
         .slice()
         .sort((left, right) => left.order - right.order)
         .map((stage, index) => {
-          if (!isAssignableStage(stage)) {
-            return (
-              <div
-                key={stage.templateStageId}
-                style={{
-                  border: '1px solid var(--border-color)',
-                  borderRadius: 8,
-                  background: '#fff',
-                  padding: '14px 16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                  <div style={{ fontSize: 14, fontWeight: 500 }}>
-                    {index + 1}. {getTemplateStageOccurrenceLabel(template.stages, stage.templateStageId)}
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{stage.stageType}</div>
-                </div>
-              </div>
-            )
-          }
-
-          const config = buildStageConfig(stage, defaultStageAssignees)
-          const invalidAssigneeIds = config.assigneeIds.filter(assigneeId => !selectableUserIds.has(assigneeId))
+          const stageType = toStageType(stage.stageType)
+          const stageTypeLabel = STAGE_TYPE_LABELS[stageType]
+          const assigneeConfig = defaultStageAssignees.find(item => item.templateStageId === stage.templateStageId)
+          const assigneeLabel = stageType === 'screening'
+            ? '默认筛选人'
+            : stageType === 'interview'
+              ? '默认面试官'
+              : null
+          const assigneeNames = (assigneeConfig?.assigneeIds ?? []).map(id => userLabelMap[id] ?? id)
 
           return (
             <div
               key={stage.templateStageId}
-              style={{
-                border: '1px solid var(--border-color)',
-                borderRadius: 8,
-                background: '#fff',
-                padding: '14px 16px',
-              }}
+              className="position-flow-preview-card"
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <div style={{ fontSize: 14, fontWeight: 500 }}>
+              <div className="position-flow-preview-card__header">
+                <div className="position-flow-preview-card__name">
                   {index + 1}. {getTemplateStageOccurrenceLabel(template.stages, stage.templateStageId)}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{stage.stageType}</div>
+                <span className="position-flow-preview-card__type">{stageTypeLabel}</span>
               </div>
-              <div style={{ marginTop: 12 }}>
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                  {stage.stageType === 'Screening' ? '默认筛选人' : '默认面试官'}
+
+              {assigneeLabel && (
+                <div className="position-flow-preview-card__assignees">
+                  <span className="position-flow-preview-card__assignee-label">{assigneeLabel}</span>
+                  {onChangeStageAssignees ? (
+                    <MultiSelectDropdown
+                      options={selectableUsers}
+                      selectedValues={assigneeConfig?.assigneeIds ?? []}
+                      onChange={assigneeIds => onChangeStageAssignees(stage.templateStageId, assigneeIds)}
+                      placeholder={`请选择${assigneeLabel}`}
+                    />
+                  ) : (
+                    <span className="position-flow-preview-card__assignee-value">
+                      {assigneeNames.length > 0 ? assigneeNames.join('、') : '未设置'}
+                    </span>
+                  )}
                 </div>
-
-                <MultiSelectDropdown
-                  options={selectableUsers.map(user => ({ value: user.id, label: user.name }))}
-                  selectedValues={config.assigneeIds}
-                  onChange={nextAssigneeIds => updateStageAssignees(stage, nextAssigneeIds)}
-                  placeholder={stage.stageType === 'Screening' ? '请选择默认筛选人' : '请选择默认面试官'}
-                />
-
-                {invalidAssigneeIds.length > 0 && (
-                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-error)' }}>
-                    已失效默认人员：
-                    {invalidAssigneeIds.map(assigneeId => {
-                      const invalidUser = allUsers.find(user => user.id === assigneeId)
-                      return (
-                        <span key={assigneeId} style={{ marginLeft: 6 }}>
-                          {invalidUser?.name ?? assigneeId}
-                        </span>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           )
         })}
